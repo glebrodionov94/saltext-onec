@@ -1,0 +1,189 @@
+"""Internal RAC rules operations; client is bound by the caller."""
+
+import re
+
+from saltext.onec.utils.parser import canonical_id as _id
+from saltext.onec.utils.parser import created_id as _created_id
+from saltext.onec.utils.parser import rows as _rows
+from saltext.onec.utils.transport import CommandError as _Failed
+from saltext.onec.utils.transport import SettingsError as _Invalid
+from saltext.onec.utils.transport import VersionConflict
+from saltext.onec.utils.validation import _test, _text
+
+from .common import (
+    _cluster,
+    _options,
+    _version,
+)
+
+_RULE_DEFAULT = {
+    "object-variant": "connection",
+    "infobase-name": "",
+    "application-ext": "",
+    "priority": "0",
+}
+
+
+def _rule(data):
+    if not isinstance(data, dict) or set(data) - set(_RULE_DEFAULT) - {
+        "rule-type",
+        "service",
+    }:
+        raise _Invalid("Unexpected rule fields")
+    spec = {**_RULE_DEFAULT, **data}
+    if spec.get("rule-type") not in ("always", "auto", "never"):
+        raise _Invalid("Missing or invalid rule-type")
+    if spec["object-variant"] == "service":
+        _text(spec.get("service"))
+    elif spec["object-variant"] != "connection" or "service" in spec:
+        raise _Invalid("Unexpected object-variant or service")
+    if not re.fullmatch("[0-9]{1,9}", str(spec["priority"])):
+        raise _Invalid("Invalid priority")
+    spec["priority"] = str(int(spec["priority"]))
+    for key in ("infobase-name", "application-ext"):
+        _text(spec[key], True)
+    return spec
+
+
+def _spec(row):
+    return {k: v for k, v in row.items() if k not in ("rule", "active")}
+
+
+def _fetch_rules(client, flags):
+    rows, v = _rows(
+        client.run(["rule", "list", *flags, "--get-data-version"]),
+        "rule",
+        layout="trailer",
+    )
+    _version(v)
+    result = []
+    for row in rows:
+        if not set(_RULE_DEFAULT) <= set(row) or row.get("active") not in ("yes", "no"):
+            raise _Invalid("Unexpected rule format")
+        spec = _spec(row)
+        if spec["object-variant"] == "connection" and spec.get("service") == "-1":
+            del spec["service"]
+        result.append(dict(_rule(spec), rule=row["rule"], active=row["active"]))
+    return result, v
+
+
+def rules(client, cluster, server, auth=None):
+    """List rules in RAC order (position 0 first)."""
+    return _fetch_rules(
+        client, [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
+    )[0]
+
+
+def _plan(rows, want, prune):
+    pool = list(rows)
+    steps = []
+    for pos, spec in enumerate(want):
+        idx = next((i for i, row in enumerate(pool) if _spec(row) == spec), None)
+        if idx is None:
+            steps.append(("insert", pos, None))
+        else:
+            item = pool.pop(idx)
+            if idx:
+                steps.append(("move", pos, item["rule"]))
+    if pool and not prune:
+        raise _Invalid("Refusing to delete unmanaged rules without prune=True")
+    for i in reversed(range(len(pool))):
+        steps.append(("remove", len(want) + i, pool[i]["rule"]))
+    return steps
+
+
+def rules_managed(client, cluster, server, desired, prune=False, auth=None, test=True):
+    """Reconcile ordered rules, without applying cluster-wide changes implicitly."""
+    _test(test)
+    _test(prune)
+    if not isinstance(desired, list):
+        raise _Invalid("Expected ordered list")
+    want = [_rule(d) for d in desired]
+    if any(x in want[:i] for i, x in enumerate(want)):
+        raise _Invalid("Duplicate desired rules")
+    flags = [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
+    rows, v = _fetch_rules(client, flags)
+    steps = _plan(rows, want, prune)
+    if not steps:
+        return {}
+    changes = {
+        "old": [_spec(r) for r in rows],
+        "new": want,
+        "operations": [list(x) for x in steps],
+    }
+    if test:
+        return changes
+    for verified, (action, pos, uid) in enumerate(steps):
+        expected = [(_spec(row), row["rule"]) for row in rows]
+        opts = [*flags, _version(v)]
+        if action == "remove":
+            if expected.pop(pos)[1] != uid:
+                raise _Failed("Rule order conflict")
+            args = ["rule", "remove", *opts, "--rule=" + uid]
+        else:
+            opts.append("--position=" + str(pos))
+            if action == "move":
+                index = next(i for i, row in enumerate(rows) if row["rule"] == uid)
+                expected.insert(pos, expected.pop(index))
+                # RAC 8.5 resets omitted priority to zero on position changes.
+                args = [
+                    "rule",
+                    "update",
+                    *opts,
+                    "--rule=" + uid,
+                    "--priority=" + want[pos]["priority"],
+                ]
+            else:
+                expected.insert(pos, (want[pos], None))
+                args = [
+                    "rule",
+                    "insert",
+                    *opts,
+                    *_options({k: v for k, v in want[pos].items() if v}),
+                ]
+        progress = f"{verified} of {len(steps)} steps verified"
+        warning = f"{progress}; possible partial change; re-read before retrying"
+        unconfirmed = f"RULE_UNCONFIRMED: {warning}"
+        try:
+            reply = client.run(args)
+        except VersionConflict:
+            if not verified:
+                raise
+            raise VersionConflict(
+                f"RAC_VERSION_CONFLICT: {progress}; re-read rules before retrying"
+            ) from None
+        except _Invalid as exc:
+            if not verified:
+                raise
+            if str(exc).partition(":")[0] == "RAC_ACCESS_DENIED":
+                raise _Invalid(f"RAC_ACCESS_DENIED: {warning}") from None
+            raise _Invalid(unconfirmed) from None
+        except _Failed as exc:
+            if action == "insert" and str(exc).partition(":")[0] == "RAC_STDERR":
+                raise _Failed(f"{unconfirmed}; write error: RAC_STDERR") from None
+            reply = None
+            changes["reconciled_after_error"] = True
+        try:
+            rows, v = _fetch_rules(client, flags)
+            if action == "insert" and reply:
+                expected[pos] = (want[pos], _created_id(reply, "rule"))
+        except (_Failed, _Invalid) as exc:
+            if verified and str(exc).partition(":")[0] == "RAC_ACCESS_DENIED":
+                raise _Failed(f"RAC_ACCESS_DENIED: {warning}") from None
+            raise _Failed(unconfirmed) from None
+        if len(rows) != len(expected) or any(
+            _spec(r) != spec or (rid and rid != r["rule"])
+            for r, (spec, rid) in zip(rows, expected)
+        ):
+            raise _Failed(unconfirmed)
+    if [_spec(r) for r in rows] != want:
+        raise _Failed("Rule list not confirmed")
+    return changes
+
+
+def apply_rules(client, cluster, confirm, mode="partial", auth=None):
+    """Explicit cluster-wide activation, including pending rules on other servers."""
+    if _id(cluster) != confirm or mode not in ("partial", "full"):
+        raise _Invalid("Confirm cluster UUID and mode")
+    client.run(["rule", "apply", _cluster(cluster), "--" + mode, *client.auth(auth)])
+    return {"submitted": mode}

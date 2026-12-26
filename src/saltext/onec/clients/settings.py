@@ -1,0 +1,153 @@
+"""Internal RAC settings operations; client is bound by the caller."""
+
+import re
+
+from saltext.onec.utils.parser import canonical_id as _id
+from saltext.onec.utils.parser import rows as _rows
+from saltext.onec.utils.transport import SettingsError as _Invalid
+from saltext.onec.utils.validation import _test, _text
+
+from .common import (
+    _cluster,
+    _diff,
+    _one,
+    _options,
+    _pick,
+    _verified_change,
+    _version,
+    _version_guard,
+)
+
+
+def servers(client, cluster, auth=None):
+    """List registered working servers."""
+    rows, _ = _rows(
+        client.run(["server", "list", _cluster(cluster), *client.auth(auth)]),
+        "server",
+    )
+    return _pick(
+        rows,
+        "server name agent-host agent-port cluster-port port-range using status enabled infobases-limit memory-limit connections-limit dedicate-managers",
+    )
+
+
+_COUNTS = {
+    "cluster": {
+        "expiration-timeout",
+        "lifetime-limit",
+        "max-memory-size",
+        "max-memory-time-limit",
+        "session-fault-tolerance-level",
+        "errors-count-threshold",
+        "ping-period",
+        "ping-timeout",
+        "max-auth-attempts",
+        "auth-lock-duration",
+    },
+    "server": {
+        "infobases-limit",
+        "memory-limit",
+        "connections-limit",
+        "safe-working-processes-memory-limit",
+        "safe-call-memory-limit",
+        "critical-total-memory",
+        "temporary-allowed-total-memory",
+        "temporary-allowed-total-memory-time-limit",
+    },
+}
+
+_ENUMS = {
+    "cluster": {"load-balancing-mode": ("performance", "memory")},
+    "server": {"using": ("main", "normal"), "dedicate-managers": ("all", "none")},
+}
+
+
+def _settings(mode, settings):
+    if not isinstance(settings, dict) or not settings:
+        raise _Invalid("Missing or invalid settings")
+    values = {}
+    for key, value in settings.items():
+        if key in _COUNTS[mode]:
+            if (
+                type(value) is not int
+                or value < 0
+                or (key == "errors-count-threshold" and value > 100)
+            ):
+                raise _Invalid("Expected nonnegative integer in valid range")
+        elif key in _ENUMS[mode]:
+            if value not in _ENUMS[mode][key]:
+                raise _Invalid("Unsupported setting value")
+        elif mode == "server" and key == "port-range":
+            if not re.fullmatch("[0-9]{1,5}:[0-9]{1,5}", _text(value)):
+                raise _Invalid("Expected min:max")
+            lo, hi = map(int, value.split(":"))
+            if not 1 <= lo <= hi <= 65535:
+                raise _Invalid("Invalid port range")
+            value = f"{lo}:{hi}"
+        elif mode == "cluster" and key == "name":
+            _text(value)
+        else:
+            raise _Invalid("Unsupported property")
+        values[key] = str(value)
+    return values
+
+
+def _manage(
+    client, mode, uid, flags, write_auth, settings, test, expected_data_version=None
+):
+    desired = _settings(mode, settings)
+
+    def read():
+        return _one(client, [mode, "info", *flags], mode, uid)
+
+    row = read()
+    changes = _diff(row, desired)
+    _version_guard(row, expected_data_version, changes)
+    # On 8.5.4.2072 RAC silently ignores this field but commits other settings.
+    if mode == "cluster" and "lifetime-limit" in changes:
+        raise _Invalid(
+            "LIFETIME_UNVERIFIED: refusing a partial cluster update; inspect restart policy"
+        )
+    if mode == "server" and "using" in changes:
+        raise _Invalid("ROLE_CHANGE: server promotion or demotion is not supported")
+    if not _test(test) and changes:
+        args = [mode, "update", *flags, *write_auth, _version(row.get("data-version"))]
+        _verified_change(
+            client,
+            args + _options({k: desired[k] for k in changes}),
+            read,
+            desired,
+        )
+    return changes
+
+
+def server_managed(
+    client, cluster, server, settings, auth=None, test=True, expected_data_version=None
+):
+    """Change only named settings on an existing server using cluster credentials."""
+    return _manage(
+        client,
+        "server",
+        server,
+        [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)],
+        [],
+        settings,
+        test,
+        expected_data_version,
+    )
+
+
+def cluster_managed(
+    client, cluster, settings, agent_auth=None, test=True, expected_data_version=None
+):
+    """Change an existing cluster with an agent credential, not a cluster credential."""
+    return _manage(
+        client,
+        "cluster",
+        cluster,
+        [_cluster(cluster)],
+        client.auth(agent_auth, "agent"),
+        settings,
+        test,
+        expected_data_version,
+    )
