@@ -49,7 +49,17 @@ def present(
 
 
 def absent(
-    name, server, confirm, cluster=None, auth=None, profile=None, connection=None
+    name,
+    server,
+    confirm,
+    cluster=None,
+    auth=None,
+    profile=None,
+    connection=None,
+    wait_idle=False,
+    drain_timeout=120,
+    drain_interval=5,
+    activity_scope="cluster",
 ):
     """Unregister a specific idle working server; confirm must match its UUID."""
     return _apply(__salt__, __opts__, "onec_server.remove", locals(), label_only=True)
@@ -85,6 +95,10 @@ def disabled(
     auth=None,
     profile=None,
     connection=None,
+    wait_idle=False,
+    drain_timeout=120,
+    drain_interval=5,
+    activity_scope="cluster",
 ):
     """Keep the selected working server disabled."""
     return _apply(

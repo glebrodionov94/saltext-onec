@@ -1,5 +1,8 @@
 """Per-invocation RAC context. Nothing is cached globally between Salt calls."""
 
+import time
+from dataclasses import replace
+
 from saltext.onec.utils.credentials import credential, profile_entry
 from saltext.onec.utils.transport import SettingsError, connection, run
 
@@ -11,10 +14,16 @@ class RacClient:
         self.profile = profile
         self._connection = None
 
-    def run(self, args):
+    def run(self, args, *, deadline=None):
         if self._connection is None:
             self._connection = connection(self._opts, self.profile)
-        return run(self._connection, "rac", [*args, self._connection.ras])
+        conn = self._connection
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SettingsError("DRAIN_TIMEOUT: idle check exceeded deadline")
+            conn = replace(conn, timeout=min(remaining, conn.timeout))
+        return run(conn, "rac", [*args, conn.ras])
 
     def entry(self, ref):
         return profile_entry(self._pillar, ref)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from saltext.onec.modules import onec_agent as agent
 from saltext.onec.modules import onec_cluster as cluster
+from saltext.onec.modules import onec_rule as rule
 from saltext.onec.modules import onec_server as server
 
 if not __debug__ or os.getuid() == 0 or os.getenv("ONEC_DISPOSABLE") != "yes":
@@ -51,7 +52,7 @@ for key in (
 ):
     config[key] = str(root / key)
 (root / "conf/minion").write_text(json.dumps(config))
-for mod in (cluster, agent, server):
+for mod in (cluster, agent, server, rule):
     mod.__opts__ = config
 
 
@@ -116,6 +117,110 @@ def ready(proc, ras, p):
             pass
         time.sleep(1)
     raise RuntimeError("No healthy cluster")
+
+
+def check_rules(worker):
+    """Independent readbacks on two agents. Only edit the secondary worker."""
+    target = dict(cluster=C, server=worker, profile="alpha")
+
+    def listing():
+        return rule.list_(**target)
+
+    main_id = next(
+        x["server"] for x in server.list_(C, profile="alpha") if x["using"] == "main"
+    )
+    main_before = rule.list_(C, main_id, profile="alpha")
+    assert listing() == []
+
+    def reconcile(state, selector, action, position=None):
+        params = dict(
+            cluster=C,
+            server=worker,
+            object_type=selector,
+            priority=7 if selector else 0,
+            rule_type=action,
+            profile="alpha",
+        )
+        if position is not None:
+            params["position"] = position
+        sls = {"targeted": {"onec_rule." + state: [{k: v} for k, v in params.items()]}}
+        (root / "sls/rulecheck.sls").write_text(json.dumps(sls))
+        for dry, changed in [(True, True), (False, True), (False, False)]:
+            prev = listing()
+            result = sc("state.apply", "rulecheck", "test=" + str(dry))
+            assert list(result) == ["onec_rule_|-targeted_|-targeted_|-" + state]
+            ret = next(iter(result.values()))
+            assert (
+                ret["result"] is (None if dry else True)
+                and bool(ret["changes"]) == changed
+            ), ret
+            current = listing()
+            if dry or not changed:
+                assert current == prev
+            else:
+                assert len(current) == len(prev) + (1 if state == "present" else -1)
+            assert rule.list_(C, main_id, profile="alpha") == main_before
+        print(
+            "verified plan / apply / repeat", state, selector or "wildcard", flush=True
+        )
+
+    reconcile("present", "LicenseService", "always", 0)
+    (license_row,) = listing()
+    assert license_row["object_variant"] == "service" and license_row["service"] == "0"
+    assert rule.info(rule=license_row["rule"], **target) == license_row
+    reconcile("present", "", "never", 1)
+    pair = listing()
+    assert (
+        pair[0] == license_row
+        and pair[1]["object_type"] == ""
+        and pair[1]["rule_type"] == "never"
+    )
+    assert rule.pending(**target) == pair and all(r["active"] == "no" for r in pair)
+    # Exercise native move acknowledgements before any activation. A move
+    # must preserve the UUID, the nonzero priority and every neighbouring row.
+    assert license_row["priority"] == "7"
+    for pos, expected in [(1, pair[::-1]), (0, pair)]:
+        move = dict(
+            **target,
+            object_type="LicenseService",
+            rule_type="always",
+            priority=7,
+            position=pos,
+        )
+        prev = listing()
+        plan = rule.ensure(**move)
+        assert (
+            plan["operations"] == [["move", pos, license_row["rule"]]]
+            and listing() == prev
+        )
+        assert rule.ensure(**move, test=False) == plan
+        assert listing() == expected
+        assert rule.ensure(**move, test=False) == {} and listing() == expected
+        assert rule.list_(C, main_id, profile="alpha") == main_before
+    print("both moves verified with UUID and priority preserved", flush=True)
+    assert rule.apply(C, C, profile="alpha") == {"submitted": "partial"}
+    for attempt in range(10):
+        active = listing()
+        if active == [dict(row, active="yes") for row in pair]:
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError("Partial application not confirmed")
+    assert rule.pending(**target) == []
+    print(
+        "after explicit partial, observed active:",
+        [r["active"] for r in active],
+        flush=True,
+    )
+    reconcile("absent", "LicenseService", "always")
+    assert listing()[0]["rule"] == pair[1]["rule"]
+    reconcile("absent", "", "never")
+    assert not listing()
+    assert rule.apply(C, C, mode="full", profile="alpha") == {"submitted": "full"}
+    report = server.wait_idle(**target, drain_timeout=30, drain_interval=2)
+    assert report["server"] == worker and report["idle"] and not report["unknown"]
+    assert server.workload(**target)["idle"]
+    print("idle secondary worker", report, flush=True)
 
 
 processes = []
@@ -247,13 +352,20 @@ try:
             ), response
             assert not response["changes"] and inventory() == before
             print("CORP refusal verified; enable/disable success path NOT qualified")
+        check_rules(sid)
         expect(
             "onec_server.absent",
             "worker",
             lambda: len(workers()) == 1,
             server=sid,
             confirm=sid,
+            activity_scope="server",
+            wait_idle=True,
+            drain_timeout=30,
+            drain_interval=2,
         )
+        assert rule.apply(C, C, mode="full", profile="alpha") == {"submitted": "full"}
+        assert len(workers()) == 1 and inventory()[1] == baseline[1]
     assert all(p.poll() is None for p in processes)
 finally:
     for p in reversed(processes):

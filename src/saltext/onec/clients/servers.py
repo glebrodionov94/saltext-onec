@@ -4,6 +4,7 @@ import re
 import time
 from ipaddress import IPv4Address
 
+from saltext.onec.clients.workload import snapshot as _snapshot
 from saltext.onec.utils.normalization import options
 from saltext.onec.utils.parser import canonical_id as _uuid
 from saltext.onec.utils.parser import created_id, rows
@@ -48,6 +49,8 @@ def _inventory(client, flags):
     endpoints = set()
     for row in result:
         _uuid(row["server"])
+        if "cluster" in row and "--cluster=" + _uuid(row["cluster"]) != flags[0]:
+            raise SettingsError("SERVER_SCOPE: conflicting cluster")
         port = row.get("agent-port", "")
         if not re.fullmatch(r"[1-9][0-9]{0,4}", port):
             raise SettingsError("Invalid inventory agent port")
@@ -74,7 +77,18 @@ def _write(client, flags, action, args):
     try:
         reply = client.run(["server", action, *flags, *args])
     except CommandError as exc:
-        if str(exc).startswith(("RAC_LICENSE_REQUIRED:", "RAC_CONFLICT:")):
+        if str(exc).partition(":")[0] in {
+            "RAC_AUTH",
+            "RAC_AUTH_CLUSTER",
+            "RAC_AUTH_AGENT",
+            "RAC_UNSUPPORTED",
+            "RAC_NOT_FOUND",
+            "RAC_LICENSE_REQUIRED",
+            "RAC_ACCESS_DENIED",
+            "RAC_CONFLICT",
+            "RAC_VERSION_REQUIRED",
+            "RAC_SERVICE_CONNECTION",
+        }:
             refusal = exc
         metadata["reconciled_after_error"] = True
         reply = ""
@@ -188,7 +202,87 @@ def present(
     return {"server": {"old": None, "new": desired}, **metadata}
 
 
-def _guard(client, flags, before, uid):
+class _TimedReads:
+    def __init__(self, client, deadline):
+        self.client = client
+        self.deadline = deadline
+
+    def run(self, args):
+        if args[1] != "list":
+            raise SettingsError("DRAIN_INVALID: inventory only")
+        return self.client.run(args, deadline=self.deadline)
+
+
+def _policy(wait, timeout, interval, scope):
+    _test(wait)
+    if scope not in ("cluster", "server"):
+        raise SettingsError("DRAIN_INVALID: activity_scope must be cluster or server")
+    if (
+        type(timeout) is not int
+        or not 1 <= timeout <= 3600
+        or type(interval) is not int
+        or not 1 <= interval <= 300
+    ):
+        raise SettingsError(
+            "DRAIN_INVALID: integer timeout 1..3600 and interval 1..300 required"
+        )
+
+
+def _observe(client, flags, before, uid, *, cluster_wide=False):
+    if uid not in before or before[uid]["status"] != "active":
+        raise SettingsError("SERVER_UNAVAILABLE: need an active working server")
+    report = _snapshot(client, flags, uid, before, cluster_wide=cluster_wide)
+    if _inventory(client, flags) != before:
+        raise SettingsError("Server inventory changed during preflight")
+    return report
+
+
+def _quiet(client, flags, before, uid, scope, wait, timeout, interval):
+    if scope == "cluster" and not wait:
+        return _cluster_idle(client, flags, before, uid)
+    deadline = time.monotonic() + timeout if wait else None
+    reader = _TimedReads(client, deadline) if wait else client
+    while True:
+        if wait and time.monotonic() >= deadline:
+            raise SettingsError("DRAIN_TIMEOUT: idle state not confirmed")
+        # Only a complete, stable snapshot can establish retryable activity.
+        report = _observe(reader, flags, before, uid, cluster_wide=scope == "cluster")
+        if report["unknown"]:
+            raise SettingsError("WORKLOAD_UNKNOWN: cannot attribute activity")
+        if wait:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SettingsError("DRAIN_TIMEOUT: idle check exceeded deadline")
+        if report["idle"] is True:
+            return report
+        if not wait:
+            raise SettingsError("SERVER_BUSY: worker still has activity")
+        time.sleep(min(interval, remaining))
+
+
+def workload(client, cluster, server, auth=None):
+    uid = _uuid(server)
+    flags = _flags(client, cluster, auth, True)
+    return _observe(client, flags, _inventory(client, flags), uid)
+
+
+def wait_idle(client, cluster, server, auth=None, drain_timeout=120, drain_interval=5):
+    _policy(True, drain_timeout, drain_interval, "server")
+    uid = _uuid(server)
+    flags = _flags(client, cluster, auth, True)
+    return _quiet(
+        client,
+        flags,
+        _inventory(client, flags),
+        uid,
+        "server",
+        True,
+        drain_timeout,
+        drain_interval,
+    )
+
+
+def _guard(client, flags, before, uid, scope, wait, timeout, interval):
     row = before[uid]
     if row["using"] != "normal" or row["status"] != "active":
         raise SettingsError("Only an active normal worker can be disabled or removed")
@@ -200,6 +294,10 @@ def _guard(client, flags, before, uid):
     ):
         raise SettingsError("No other active, enabled main server")
 
+    _quiet(client, flags, before, uid, scope, wait, timeout, interval)
+
+
+def _cluster_idle(client, flags, before, uid):
     # The platform maintains AgentStandardCall on an otherwise empty cluster.
     # Account for each one by process UUID; unknown connections always block.
     from .clusters import _agent_call
@@ -231,7 +329,19 @@ def _guard(client, flags, before, uid):
         raise SettingsError("Server inventory changed during preflight")
 
 
-def _toggle(client, cluster, server, auth, test, desired):
+def _toggle(
+    client,
+    cluster,
+    server,
+    auth,
+    test,
+    desired,
+    wait_idle=False,
+    drain_timeout=120,
+    drain_interval=5,
+    activity_scope="cluster",
+):
+    _policy(wait_idle, drain_timeout, drain_interval, activity_scope)
     uid = _uuid(server)
     flags = _flags(client, cluster, auth, test)
     before = _inventory(client, flags)
@@ -242,7 +352,16 @@ def _toggle(client, cluster, server, auth, test, desired):
         return {}
     metadata = {}
     if desired == "no":
-        _guard(client, flags, before, uid)
+        _guard(
+            client,
+            flags,
+            before,
+            uid,
+            activity_scope,
+            wait_idle and not test,
+            drain_timeout,
+            drain_interval,
+        )
     if not test:
         action = "enable" if desired == "yes" else "disable"
         _, after, metadata = _write(client, flags, action, ["--server=" + uid])
@@ -263,21 +382,63 @@ def enabled(client, cluster, server, auth=None, test=True):
     return _toggle(client, cluster, server, auth, test, "yes")
 
 
-def disabled(client, cluster, server, auth=None, test=True):
+def disabled(
+    client,
+    cluster,
+    server,
+    auth=None,
+    test=True,
+    wait_idle=False,
+    drain_timeout=120,
+    drain_interval=5,
+    activity_scope="cluster",
+):
     """Disable an idle worker without terminating any workload."""
-    return _toggle(client, cluster, server, auth, test, "no")
+    return _toggle(
+        client,
+        cluster,
+        server,
+        auth,
+        test,
+        "no",
+        wait_idle,
+        drain_timeout,
+        drain_interval,
+        activity_scope,
+    )
 
 
-def absent(client, cluster, server, confirm, auth=None, test=True):
+def absent(
+    client,
+    cluster,
+    server,
+    confirm,
+    auth=None,
+    test=True,
+    wait_idle=False,
+    drain_timeout=120,
+    drain_interval=5,
+    activity_scope="cluster",
+):
     """Remove only the explicitly confirmed UUID, never a replacement at its address."""
     uid = _uuid(server)
+    _policy(wait_idle, drain_timeout, drain_interval, activity_scope)
     if _uuid(confirm) != uid:
         raise SettingsError("Removal confirmation must match server UUID")
     flags = _flags(client, cluster, auth, test)
     before = _inventory(client, flags)
     if uid not in before:
         return {}
-    _guard(client, flags, before, uid)
+    _guard(
+        client,
+        flags,
+        before,
+        uid,
+        activity_scope,
+        wait_idle and not test,
+        drain_timeout,
+        drain_interval,
+    )
     metadata = {}
     if not test:
         _, after, metadata = _write(client, flags, "remove", ["--server=" + uid])

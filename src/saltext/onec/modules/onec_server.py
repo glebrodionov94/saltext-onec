@@ -107,13 +107,34 @@ def ensure(
 
 
 def remove(
-    cluster, server, confirm, auth=None, profile=None, test=True, connection=None
+    cluster,
+    server,
+    confirm,
+    auth=None,
+    profile=None,
+    test=True,
+    connection=None,
+    wait_idle=False,
+    drain_timeout=120,
+    drain_interval=5,
+    activity_scope="cluster",
 ):
     """Unregister an idle secondary server by confirmed UUID."""
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
-            _lifecycle.absent(_client(profile), cluster, server, confirm, auth, test)
+            _lifecycle.absent(
+                _client(profile),
+                cluster,
+                server,
+                confirm,
+                auth,
+                test,
+                wait_idle,
+                drain_timeout,
+                drain_interval,
+                activity_scope,
+            )
         )
 
 
@@ -126,10 +147,58 @@ def enable(cluster, server, auth=None, profile=None, test=True, connection=None)
         )
 
 
-def disable(cluster, server, auth=None, profile=None, test=True, connection=None):
+def disable(
+    cluster,
+    server,
+    auth=None,
+    profile=None,
+    test=True,
+    connection=None,
+    wait_idle=False,
+    drain_timeout=120,
+    drain_interval=5,
+    activity_scope="cluster",
+):
     """Disable the specified working server without terminating sessions."""
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
-            _lifecycle.disabled(_client(profile), cluster, server, auth, test)
+            _lifecycle.disabled(
+                _client(profile),
+                cluster,
+                server,
+                auth,
+                test,
+                wait_idle,
+                drain_timeout,
+                drain_interval,
+                activity_scope,
+            )
         )
+
+
+def workload(cluster, server, auth=None, profile=None, connection=None):
+    """Count activity of one worker; unknown ownership is never proof of idle."""
+    return _lifecycle.workload(
+        _client(_bind(__opts__, profile, connection)), cluster, server, auth
+    )
+
+
+def wait_idle(
+    cluster,
+    server,
+    auth=None,
+    profile=None,
+    connection=None,
+    drain_timeout=120,
+    drain_interval=5,
+):
+    """Poll only: never reroute, terminate or disconnect clients."""
+    return _lifecycle.wait_idle(
+        _client(_bind(__opts__, profile, connection)),
+        cluster,
+        server,
+        auth,
+        drain_timeout,
+        drain_interval,
+    )
