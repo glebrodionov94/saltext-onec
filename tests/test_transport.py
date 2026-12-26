@@ -3,9 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from saltext.onec.modules import onec
-from saltext.onec.modules import onec_rac as api
-from saltext.onec.states import onec_rac as state
+from saltext.onec.modules import onec, onec_admin, onec_cluster, onec_server
+from saltext.onec.states import onec_cluster as state
 
 C = "abcdef01-1234-4321-8123-123456789abc"
 
@@ -26,7 +25,7 @@ class TransportTests(unittest.TestCase):
                 }
             },
         }
-        for mod in (onec, api):
+        for mod in (onec, onec_admin, onec_cluster, onec_server):
             mock = patch.object(mod, "__opts__", self.opts)
             mock.start()
             self.addCleanup(mock.stop)
@@ -42,12 +41,12 @@ class TransportTests(unittest.TestCase):
         tool.chmod(0o700)
 
     def test_select_and_default(self):
-        self.assertEqual(onec.clusters(profile="green")[0]["cluster"], C)
+        self.assertEqual(onec_cluster.list_(profile="green")[0]["cluster"], C)
         self.opts["onec"]["default_profile"] = "blue"
-        self.assertEqual(onec.clusters()[0]["name"], "Лаборатория")
+        self.assertEqual(onec_cluster.list_()[0]["name"], "Лаборатория")
         del self.opts["onec"]["profiles"]["blue"]
         del self.opts["onec"]["default_profile"]
-        onec.clusters()
+        onec_cluster.list_()
         self.assertEqual(
             self.log.read_text().splitlines(),
             ["localhost:9945", "localhost:2645", "localhost:9945"],
@@ -56,7 +55,7 @@ class TransportTests(unittest.TestCase):
     def test_fail_closed(self):
         for profile in (None, "not-configured", "", False):
             with self.assertRaisesRegex(ValueError, "PROFILE"):
-                onec.clusters(profile=profile)
+                onec_cluster.list_(profile=profile)
         for bad in [
             {"ras": None},
             {"ras": "host:99999"},
@@ -66,7 +65,7 @@ class TransportTests(unittest.TestCase):
         ]:
             self.opts["onec"]["profiles"]["test"] = {**self.p, **bad}
             with self.assertRaises(ValueError):
-                onec.clusters(profile="test")
+                onec_cluster.list_(profile="test")
         self.assertFalse(self.log.exists())
 
     def test_state_binds_every_call_to_same_profile(self):
@@ -77,8 +76,8 @@ else:
  print('name :', 'new' if (root/'done').exists() else 'old')
  if '--get-data-version' in sys.argv: print('data-version : abc')""")
         env = {
-            "onec.clusters": onec.clusters,
-            "onec_rac.cluster_managed": api.cluster_managed,
+            "onec_cluster.list": onec_cluster.list_,
+            "onec_cluster.update": onec_cluster.update,
         }
         with (
             patch.object(state, "__salt__", env),
@@ -86,10 +85,9 @@ else:
                 state, "__opts__", {"test": False, "cachedir": str(self.root)}
             ),
         ):
-            result = state.cluster_managed(
-                "label", settings={"name": "new"}, profile="green"
-            )
-            self.assertTrue(result["result"], result)
+            result = state.managed("label", settings={"name": "new"}, profile="green")
+            self.assertIs(result["result"], True, result)
+            self.assertEqual(result["changes"], {"name": {"old": "old", "new": "new"}})
         self.assertEqual(self.log.read_text().splitlines(), ["localhost:9945"] * 4)
 
     def test_errors_never_expose_output(self):
@@ -106,7 +104,7 @@ else:
             with self.subTest(code=code):
                 self.fake(f'print({msg!r},"secret-value",file=sys.stderr);sys.exit(1)')
                 with self.assertRaisesRegex(RuntimeError, code) as exc:
-                    api.servers(C, profile="blue")
+                    onec_server.list_(C, profile="blue")
                 self.assertNotIn("secret-value", str(exc.exception))
 
     def test_real_timeout_and_bad_encoding(self):
@@ -117,20 +115,20 @@ else:
             self.p["timeout"] = 0.35
             self.fake(script)
             with self.assertRaisesRegex(RuntimeError, code):
-                api.servers(C, profile="blue")
+                onec_server.list_(C, profile="blue")
 
     def test_limit_both_streams(self):
         self.p["max_output_bytes"] = 4096
         for stream in ("stdout", "stderr"):
             self.fake('print("x"*200000,file=sys.' + stream + ")")
             with self.assertRaisesRegex(RuntimeError, "RAC_OUTPUT_LIMIT"):
-                api.servers(C, profile="blue")
+                onec_server.list_(C, profile="blue")
 
     def test_bootstrap_transport_error_never_sends_login(self):
         self.fake('print("Connection refused",file=sys.stderr); sys.exit(1)')
         with (
             patch.object(
-                api,
+                onec_admin,
                 "__pillar__",
                 {
                     "onec": {
@@ -142,19 +140,24 @@ else:
             ),
             self.assertRaisesRegex(RuntimeError, "RAS_UNAVAILABLE"),
         ):
-            api.admin_present(
-                "boss", "boss", bootstrap=True, profile="blue", test=False
+            onec_admin.ensure(
+                "boss",
+                scope="agent",
+                credential="boss",
+                bootstrap=True,
+                profile="blue",
+                test=False,
             )
         self.assertEqual(len(self.log.read_text().splitlines()), 1)
 
     def test_errors_visible_in_state(self):
         env = {
-            "onec.clusters": onec.clusters,
-            "onec_rac.cluster_managed": api.cluster_managed,
+            "onec_cluster.list": onec_cluster.list_,
+            "onec_cluster.update": onec_cluster.update,
         }
         with patch.object(state, "__salt__", env):
             for explicit in (C, None):
-                result = state.cluster_managed(
+                result = state.managed(
                     "label",
                     cluster=explicit,
                     settings={"name": "new"},

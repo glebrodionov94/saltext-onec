@@ -46,7 +46,7 @@ def test_nil_targets_in_states():
     with pytest.raises(targets.TargetError):
         targets.resolve({}, NIL)
     with pytest.raises(targets.TargetError):
-        targets.resolve({"onec.clusters": lambda: [{"cluster": NIL}]}, None)
+        targets.resolve({"onec_cluster.list": lambda: [{"cluster": NIL}]}, None)
     with pytest.raises(targets.TargetError):
         targets.worker({}, C, NIL, None, None, None, None)
 

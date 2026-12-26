@@ -17,7 +17,7 @@ def resolve(salt, cluster, scope="cluster", profile=None):
         raise TargetError("Expected scope=agent or scope=cluster")
     if cluster is None:
         try:
-            rows = salt["onec.clusters"](
+            rows = salt["onec_cluster.list"](
                 **({} if profile is None else {"profile": profile})
             )
         except (CommandError, SettingsError) as exc:
@@ -70,7 +70,7 @@ def worker(salt, cluster, server, host, port, auth, profile):
             "SERVER_INVALID: supply server UUID or both agent_host and integer agent_port"
         )
     try:
-        rows = salt["onec_rac.servers"](cluster=cluster, auth=auth, profile=profile)
+        rows = salt["onec_server.list"](cluster=cluster, auth=auth, profile=profile)
     except (CommandError, SettingsError) as exc:
         raise TargetError(str(exc)) from None
     except Exception:  # noqa: BLE001 - shield underlying CLI exceptions
@@ -81,11 +81,11 @@ def worker(salt, cluster, server, host, port, auth, profile):
     for row in rows:
         if (
             not isinstance(row, dict)
-            or not isinstance(row.get("agent-host"), str)
-            or not row["agent-host"]
+            or not isinstance(row.get("agent_host"), str)
+            or not row["agent_host"]
         ):
             raise TargetError("SERVER_INVENTORY: missing host")
-        actual = row.get("agent-port")
+        actual = row.get("agent_port")
         if (
             not isinstance(actual, str)
             or not actual.isascii()
@@ -95,7 +95,7 @@ def worker(salt, cluster, server, host, port, auth, profile):
         ):
             raise TargetError("SERVER_INVENTORY: invalid port")
         uid = _server_id(row.get("server"))
-        if row["agent-host"].casefold() == host.casefold() and int(actual) == port:
+        if row["agent_host"].casefold() == host.casefold() and int(actual) == port:
             matches.append(uid)
     if len(matches) != 1:
         raise TargetError(

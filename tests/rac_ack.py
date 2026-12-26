@@ -183,9 +183,9 @@ def _version_check(sc, cluster, uid, auth):
     print("Versioned apply, repeat and two stale refusals verified", flush=True)
 
 
-def exercise(work, cfg, sc, api, cluster, auth, pgdir):
+def exercise(work, cfg, sc, onec_infobase, cluster, auth, pgdir):
     _isolated()
-    assert not api.infobases(cluster, auth)
+    assert not onec_infobase.list_(cluster, auth=auth)
 
     def pgstate():
         query = "SELECT oid FROM pg_database WHERE datname='acktest'"
@@ -253,7 +253,7 @@ def exercise(work, cfg, sc, api, cluster, auth, pgdir):
         assert plan["result"] is None and plan["changes"]
         assert (
             not (proxy / "attempts").exists()
-            and not api.infobases(cluster, auth)
+            and not onec_infobase.list_(cluster, auth=auth)
             and pgstate() == oid
         )
         if mode == "race":
@@ -263,12 +263,13 @@ def exercise(work, cfg, sc, api, cluster, auth, pgdir):
         assert (proxy / "committed").exists()
         if mode in ("blind", "transient"):
             assert (proxy / "lost").exists()
-        (row,) = api.infobases(cluster, auth)
+        (row,) = onec_infobase.list_(cluster, auth=auth)
         uid = row["infobase"]
-        detail = api.infobase_info(cluster, uid, auth)
+        detail = onec_infobase.info(cluster, infobase=uid, auth=auth)
         assert (
-            detail["name"] == detail["db-name"] == "acktest"
-            and detail["scheduled-jobs-deny"] == "on"
+            detail["data_version"]
+            and detail["name"] == detail["db_name"] == "acktest"
+            and detail["scheduled_jobs_deny"] == "on"
         )
         if mode == "timeout":
             oid = pgstate()
@@ -289,12 +290,15 @@ def exercise(work, cfg, sc, api, cluster, auth, pgdir):
             )
         repeat = apply(False)
         assert repeat["result"] is True and repeat["changes"] == {}
-        assert api.infobase_info(cluster, uid, auth) == detail and pgstate() == oid
+        assert (
+            onec_infobase.info(cluster, infobase=uid, auth=auth) == detail
+            and pgstate() == oid
+        )
         assert (proxy / "attempts").read_text().splitlines() == ["create"]
         if mode == "race":
             _version_check(sc, cluster, uid, auth)
-        assert api.infobase_absent("acktest", cluster, uid, auth=auth, test=False)
-        assert not api.infobases(cluster, auth) and pgstate() == oid
+        assert onec_infobase.unregister("acktest", cluster, uid, auth=auth, test=False)
+        assert not onec_infobase.list_(cluster, auth=auth) and pgstate() == oid
         print(
             "ACK",
             mode,

@@ -55,7 +55,7 @@ class Resources(unittest.TestCase):
         state = load("infobase", "states")
         fn = Mock(return_value={"scheduled_jobs_deny": {"old": "off", "new": "on"}})
         listing = Mock(return_value=[{"cluster": C}])
-        env = {"onec.clusters": listing, "onec_infobase.update": fn}
+        env = {"onec_cluster.list": listing, "onec_infobase.update": fn}
         with (
             patch.object(state, "__salt__", env),
             patch.object(state, "__opts__", {"test": True}),
@@ -354,14 +354,16 @@ class Resources(unittest.TestCase):
                     )
         client.run.assert_not_called()
 
-    def test_legacy_and_resource_do_not_kill_system_sessions(self):
-        legacy = load("rac")
+    def test_resource_does_not_kill_system_sessions(self):
+        from saltext.onec.clients.rac import RacClient
+
+        session = load("session")
         for app in ("RAS", "JobScheduler", "BackgroundJob", "unknown", ""):
             with patch.object(
-                legacy, "_run", return_value=f"session : {S}\napp-id : {app}"
+                RacClient, "run", return_value=f"session : {S}\napp-id : {app}"
             ) as call:
                 with self.assertRaisesRegex(ValueError, "service"):
-                    legacy.terminate_session(C, S, confirm=S)
+                    session.terminate(C, S, confirm=S)
                 self.assertEqual(call.call_count, 1)
 
     def test_signal_is_not_generic_rejection(self):

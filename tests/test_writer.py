@@ -8,23 +8,26 @@ from unittest.mock import Mock
 
 import pytest
 
-from saltext.onec.modules import onec
+from saltext.onec.clients import rac
+from saltext.onec.modules import onec_cluster
 from saltext.onec.utils.transport import SettingsError
 
 C = "abcdef01-1234-4321-8123-123456789abc"
-OLD = f"cluster : {C}" + chr(10) + "name : old"
-NEW = f"cluster : {C}" + chr(10) + "name : new"
+OLD = f"cluster : {C}\nname : old\ndata-version : abc"
+NEW = f"cluster : {C}\nname : new\ndata-version : def"
 
 
 def test_busy_execution_does_not_even_read(monkeypatch, tmp_path):
     monkeypatch.setattr(
-        onec,
+        onec_cluster,
         "__opts__",
         {"cachedir": str(tmp_path), "onec": {"bin_dir": str(tmp_path)}},
     )
     spy = Mock(side_effect=[OLD, "", NEW])
-    monkeypatch.setattr(onec, "_run", spy)
-    with (tmp_path / "onec-writer.lock").open("w+b") as handle:
+    monkeypatch.setattr(rac, "run", spy)
+    lock = tmp_path / "onec-writer.lock"
+    lock.touch(mode=0o600)
+    with lock.open("r+b") as handle:
         if os.name == "nt":
             import msvcrt
 
@@ -34,9 +37,12 @@ def test_busy_execution_does_not_even_read(monkeypatch, tmp_path):
 
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with pytest.raises(SettingsError, match="ONEC_BUSY"):
-            onec.rename_cluster(C, "new", test=False)
+            onec_cluster.update(C, settings={"name": "new"}, test=False)
         spy.assert_not_called()
-    assert onec.rename_cluster(C, "new", test=False)["name"]["new"] == "new"
+    assert (
+        onec_cluster.update(C, settings={"name": "new"}, test=False)["name"]["new"]
+        == "new"
+    )
 
 
 def _writers():
@@ -47,9 +53,7 @@ def _writers():
     import saltext.onec.modules as modules
 
     always = {
-        "apply_rules",
         "apply",
-        "terminate_session",
         "terminate",
         "disconnect",
         "create_file",
@@ -99,28 +103,28 @@ def test_every_write_path_shares_guard(monkeypatch, tmp_path):
     assert not missed, missed
 
 
-def test_held_writer_blocks_state_before_target_resolution(monkeypatch, tmp_path):
-    from saltext.onec.states import onec as legacy
-    from saltext.onec.states import onec_cluster, onec_rac
+@pytest.mark.parametrize("resource", ["cluster", "server"])
+def test_held_writer_blocks_state_before_target_resolution(
+    monkeypatch, tmp_path, resource
+):
+    from saltext.onec.states import onec_cluster as clusters
+    from saltext.onec.states import onec_server as servers
     from saltext.onec.utils.writer import writer
 
     opts = {"cachedir": str(tmp_path), "test": False}
     lookup = Mock(return_value=[{"cluster": C}])
-    for mod in (legacy, onec_rac, onec_cluster):
-        monkeypatch.setattr(mod, "__opts__", opts)
-        monkeypatch.setattr(mod, "__salt__", {"onec.clusters": lookup})
+    state = clusters if resource == "cluster" else servers
+    monkeypatch.setattr(state, "__opts__", opts)
+    monkeypatch.setattr(state, "__salt__", {"onec_cluster.list": lookup})
     with writer(opts):
-        for fn in (
-            legacy.cluster_named,
-            onec_rac.cluster_managed,
-            onec_cluster.managed,
-        ):
-            result = fn(
-                "name",
-                **({} if fn == legacy.cluster_named else {"settings": {"name": "new"}}),
+        if resource == "cluster":
+            result = state.managed("label", settings={"name": "new"})
+        else:
+            result = state.managed(
+                "worker", agent_port=1540, settings={"connections_limit": 18}
             )
-            assert result["result"] is False and not result["changes"]
-            assert "ONEC_BUSY" in result["comment"]
+        assert result["result"] is False and not result["changes"]
+        assert "ONEC_BUSY" in result["comment"]
     lookup.assert_not_called()
 
 
@@ -129,18 +133,18 @@ def test_guard_during_readback_and_no_plan_artifacts(tmp_path, monkeypatch):
 
     opts = {"cachedir": str(tmp_path), "onec": {"bin_dir": str(tmp_path)}}
     monkeypatch.setattr(health, "__opts__", opts, raising=False)
-    monkeypatch.setattr(onec, "__opts__", opts)
+    monkeypatch.setattr(onec_cluster, "__opts__", opts)
     seen = []
 
     def run(*args, **kwargs):
         seen.append(health.writer_status()["busy"])
         return [OLD, OLD, "", NEW][len(seen) - 1]
 
-    monkeypatch.setattr(onec, "_run", run)
+    monkeypatch.setattr(rac, "run", run)
     assert health.writer_status() == {"scope": "cachedir", "busy": False}
-    assert onec.rename_cluster(C, "new", test=True)
+    assert onec_cluster.update(C, settings={"name": "new"}, test=True)
     assert not list(tmp_path.iterdir())
-    assert onec.rename_cluster(C, "new", test=False)
+    assert onec_cluster.update(C, settings={"name": "new"}, test=False)
     assert seen == [False, True, True, True]
     assert not health.writer_status()["busy"]
     assert (tmp_path / "onec-writer.lock").read_bytes() == b""

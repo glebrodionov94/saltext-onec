@@ -12,7 +12,14 @@ import subprocess
 import tempfile
 import time
 
-from saltext.onec.modules import onec_rac as a
+from saltext.onec.clients.rac import RacClient
+from saltext.onec.modules import (
+    onec_admin,
+    onec_cluster,
+    onec_infobase,
+    onec_rule,
+    onec_server,
+)
 
 if not __debug__ or os.getuid() == 0 or os.environ.get("ONEC_DISPOSABLE") != "yes":
     raise SystemExit("Requires non-root disposable test unit and assertions")
@@ -31,11 +38,15 @@ creds = {
     for k in ["agent1", "agent2", "cluster1", "cluster2", "qa"]
 }
 creds["pg"] = creds.pop("qa")
-a.__pillar__ = {"onec": {"credentials": creds}}
-a.__opts__ = {
+pillar = {"onec": {"credentials": creds}}
+opts = {
     "cachedir": str(root),
     "onec": {"bin_dir": str(bin_dir), "ras": "127.0.0.1:2545"},
 }
+for module in (onec_admin, onec_cluster, onec_infobase, onec_rule, onec_server):
+    module.__opts__ = opts
+    module.__pillar__ = pillar
+client = RacClient(opts, pillar)
 for port in [1540, 1541, 2545, 5432]:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", port))
@@ -89,10 +100,10 @@ ras = subprocess.Popen(
 for retry in range(30):
     assert agent.poll() is None and ras.poll() is None
     try:
-        clusters = a._rows(a._run(["cluster", "list"]), "cluster")[0]
+        clusters = onec_cluster.list_()
         if len(clusters) == 1:
             C = clusters[0]["cluster"]
-            servers = a.servers(C)
+            servers = onec_server.list_(C)
             if len(servers) == 1 and servers[0]["status"] == "active":
                 S = servers[0]["server"]
                 break
@@ -101,19 +112,31 @@ for retry in range(30):
     time.sleep(1)
 else:
     raise SystemExit("No isolated cluster")
-assert not a.admins() and not a.admins(C) and not a.infobases(C) and not a.rules(C, S)
+assert not onec_admin.list_(scope="agent")
+assert not onec_admin.list_(scope="cluster", cluster=C)
+assert not onec_infobase.list_(C) and not onec_rule.list_(C, S)
+phases = [(True, True), (False, True), (False, False)]
 for scope, cluster in [("agent", None), ("cluster", C)]:
     user = scope + "1"
-    for test, changed in [(True, True), (False, True), (False, False)]:
-        assert (
-            bool(
-                a.admin_present(
-                    user, user, cluster, auth=user, bootstrap=True, test=test
-                )
-            )
-            == changed
+    for test, changed in phases:
+        changes = onec_admin.ensure(
+            user,
+            scope=scope,
+            credential=user,
+            cluster=cluster,
+            auth=user,
+            bootstrap=True,
+            test=test,
         )
-    assert a.admins(cluster, user)[0]["name"] == user
+        assert bool(changes) == changed
+        # No future credentials until the first registration is committed.
+        rows = onec_admin.list_(
+            scope=scope, cluster=cluster, auth=None if test else user
+        )
+        if test:
+            assert not rows
+        else:
+            assert len(rows) == 1 and rows[0]["name"] == user
 print("bootstrap OK", flush=True)
 h = "cluster1"
 
@@ -135,25 +158,31 @@ def shutdown():
     subprocess.run(["pg_ctl", "-D", "pg", "stop", "-m", "fast"], check=True)
 
 
+def ib_detail(uid):
+    row = onec_infobase.info(C, infobase=uid, auth=h)
+    assert row["infobase"] == uid and row["data_version"]
+    return row
+
+
 def snapshot():
     return [
-        a.admins(None, "agent1"),
-        a.admins(C, h),
-        a.servers(C, h),
-        a.rules(C, S, h),
+        onec_admin.list_(scope="agent", auth="agent1"),
+        onec_admin.list_(scope="cluster", cluster=C, auth=h),
+        onec_server.list_(C, auth=h),
+        onec_rule.list_(C, S, auth=h),
         *[
-            a._run(
+            client.run(
                 [
                     mode,
                     "list",
                     "--cluster=" + C,
-                    *a._Legacy(a.__opts__, a.__pillar__).auth(h),
+                    *client.auth(h, scope="cluster"),
                 ]
             )
             for mode in ("counter", "limit", "profile")
         ],
-        a._run(["cluster", "list"]),
-        [a.infobase_info(C, x["infobase"], h) for x in a.infobases(C, h)],
+        client.run(["cluster", "list"]),
+        [ib_detail(x["infobase"]) for x in onec_infobase.list_(C, auth=h)],
     ]
 
 
@@ -169,7 +198,7 @@ with tempfile.TemporaryDirectory(dir=root) as td:
         "pillar_roots": {"base": [str(r / "pillar")]},
         "onec": {
             "profiles": {
-                "isolated": a.__opts__["onec"],
+                "isolated": opts["onec"],
                 "offline": {"bin_dir": str(bin_dir), "ras": "127.0.0.1:1"},
             }
         },
@@ -185,7 +214,7 @@ with tempfile.TemporaryDirectory(dir=root) as td:
         cfg[key] = str(r / key)
     (r / "conf/minion").write_text(json.dumps(cfg))
     (r / "pillar/top.sls").write_text("base:\n  'onec-real-lab':\n    - credentials\n")
-    (r / "pillar/credentials.sls").write_text(json.dumps(a.__pillar__))
+    (r / "pillar/credentials.sls").write_text(json.dumps(pillar))
 
     def sc(*args, expected_error=None):
         p = subprocess.run(
@@ -236,7 +265,7 @@ with tempfile.TemporaryDirectory(dir=root) as td:
     if os.getenv("ONEC_ACK_TEST") == "yes":
         from rac_ack import exercise
 
-        exercise(r, cfg, sc, a, C, h, root)
+        exercise(r, cfg, sc, onec_infobase, C, h, root)
         shutdown()
         raise SystemExit(0)
 
@@ -247,14 +276,14 @@ with tempfile.TemporaryDirectory(dir=root) as td:
     ]:
         sc(
             "state.single",
-            "onec_rac.cluster_managed",
+            "onec_cluster.managed",
             "name=probe",
             'settings={"name":"NO"}',
             "test=True",
             *flag,
             expected_error=reason,
         )
-    assert sc("onec.clusters", "profile=isolated")[0]["cluster"] == C
+    assert sc("onec_cluster.list", "profile=isolated")[0]["cluster"] == C
 
     declared = sc("onec.capabilities", "mode=server", "profile=isolated")["commands"]
     assert (
@@ -262,96 +291,70 @@ with tempfile.TemporaryDirectory(dir=root) as td:
         and "cluster-port" not in declared["update"]
     )
 
-    resources = os.environ.get("ONEC_RESOURCE_TEST") == "yes"
-
-    if resources:
-        sc(
-            "state.single",
-            "onec_admin.present",
-            "profile=isolated",
-            "name=unsafe",
-            "scope=cluster",
-            "os_user=localtest",
-            "auth=cluster1",
-            "read_only=True",
-            "test=False",
-            expected_error="READ_ONLY_UNVERIFIED",
-        )
-        assert len(a.admins(C, h)) == 1
+    sc(
+        "state.single",
+        "onec_admin.present",
+        "profile=isolated",
+        "name=unsafe",
+        "scope=cluster",
+        "os_user=localtest",
+        "auth=cluster1",
+        "read_only=True",
+        "test=False",
+        expected_error="READ_ONLY_UNVERIFIED",
+    )
+    assert len(onec_admin.list_(scope="cluster", cluster=C, auth=h)) == 1
 
     def state(fn, **kw):
-        kw["profile"] = "isolated"
-        if not resources:
-            return {"onec_rac." + fn: [{k: v} for k, v in kw.items()]}
-        public = {
-            "admin_present": "onec_admin.present",
-            "admin_absent": "onec_admin.absent",
-            "infobase_present": "onec_infobase.present",
-            "infobase_absent": "onec_infobase.absent",
-            "server_managed": "onec_server.managed",
-            "cluster_managed": "onec_cluster.managed",
-            "rules_managed": "onec_rule.managed",
-        }[fn]
-        if fn.startswith("admin_"):
-            kw.setdefault("scope", "agent")
-            if fn == "admin_present":
-                kw["read_only"] = kw["scope"] == "agent"
-        if "settings" in kw:
-            kw["settings"] = {k.replace("-", "_"): v for k, v in kw["settings"].items()}
-        if fn == "rules_managed":
-            kw["rules"] = [
-                {k.replace("-", "_"): v for k, v in row.items()}
-                for row in kw.pop("desired")
-            ]
-        if fn == "infobase_present" and not kw.get("create_database"):
-            public = "onec_infobase.managed"
-            for k in ("db_name", "db_server", "db_credential", "create_database"):
-                kw.pop(k)
-        return {public: [{k: v} for k, v in kw.items()]}
+        return {fn: [{"profile": "isolated"}, *[{k: v} for k, v in kw.items()]]}
 
-    if resources:
+    sc(
+        "state.single",
+        "onec_infobase.managed",
+        "profile=isolated",
+        "name=NeverCreate",
+        "auth=cluster1",
+        "scheduled_jobs_deny=True",
+        "test=False",
+        expected_error="RAC_NOT_FOUND",
+    )
+    assert not onec_infobase.list_(C, auth=h)
+    assert (
         sc(
-            "state.single",
-            "onec_infobase.managed",
-            "profile=isolated",
-            "name=NeverCreate",
+            "onec_server.info",
+            "cluster=" + C,
+            "server=" + S,
             "auth=cluster1",
-            "scheduled_jobs_deny=True",
-            "test=False",
-            expected_error="RAC_NOT_FOUND",
-        )
-        assert not a.infobases(C, h)
-        assert sc("onec_cluster.list", "profile=isolated")[0]["cluster"] == C
-        assert (
-            sc(
-                "onec_server.info",
-                "cluster=" + C,
-                "server=" + S,
-                "auth=cluster1",
-                "profile=isolated",
-            )["server"]
-            == S
-        )
+            "profile=isolated",
+        )["server"]
+        == S
+    )
 
     sls = {
-        "agent2": state("admin_present", credential="agent2", auth="agent1"),
+        "agent2": state(
+            "onec_admin.present",
+            scope="agent",
+            read_only=True,
+            credential="agent2",
+            auth="agent1",
+        ),
         "cluster2": state(
-            "admin_present", scope="cluster", credential="cluster2", auth=h
+            "onec_admin.present", scope="cluster", credential="cluster2", auth=h
         ),
         "srv": state(
-            "server_managed",
-            agent_host=servers[0]["agent-host"].upper(),
-            agent_port=int(servers[0]["agent-port"]),
+            "onec_server.managed",
+            agent_host=servers[0]["agent_host"].upper(),
+            agent_port=int(servers[0]["agent_port"]),
             auth=h,
-            settings={"connections-limit": 252},
+            settings={"connections_limit": 252},
         ),
         "cl": state(
-            "cluster_managed",
+            "onec_cluster.managed",
             agent_auth="agent1",
             settings={"name": "Salt QA"},
         ),
         "ibtest": state(
-            "infobase_present",
+            "onec_infobase.present",
             auth=h,
             db_server="127.0.0.1",
             db_name="ibtest",
@@ -361,14 +364,14 @@ with tempfile.TemporaryDirectory(dir=root) as td:
             license_distribution=False,
         ),
         "rules": state(
-            "rules_managed",
-            agent_host=servers[0]["agent-host"],
-            agent_port=int(servers[0]["agent-port"]),
+            "onec_rule.managed",
+            agent_host=servers[0]["agent_host"],
+            agent_port=int(servers[0]["agent_port"]),
             auth=h,
             prune=True,
-            desired=[
-                {"rule-type": "always", "priority": 1, "infobase-name": "qa1"},
-                {"rule-type": "auto"},
+            rules=[
+                {"rule_type": "always", "priority": 1, "infobase_name": "qa1"},
+                {"rule_type": "auto"},
             ],
         ),
     }
@@ -407,136 +410,126 @@ with tempfile.TemporaryDirectory(dir=root) as td:
                 after = snapshot()
 
     run(sls)
-    if resources:
-        ib_id = a.infobases(C, h)[0]["infobase"]
-        # No destructive action: validate live records from the newly created IB.
-        for fn, key, expected in [
-            ("onec_session.list", "app_id", "RAS"),
-            ("onec_connection.list", "application", "JobScheduler"),
-        ]:
-            activity = sc(
-                fn, "cluster=" + C, "auth=" + h, "profile=isolated", "infobase=" + ib_id
-            )
-            assert all(row["infobase"] == ib_id for row in activity)
-            print(
-                "runtime",
-                fn,
-                len(activity),
-                expected,
-                "observed",
-                any(row.get(key) == expected for row in activity),
-                flush=True,
-            )
-        for fn, extra in [
-            ("onec_storage.list", ["infobase=" + ib_id]),
-            ("onec_service.server_settings", ["server=" + S]),
-            ("onec_service.cluster_settings", []),
-        ]:
-            info = sc(fn, "cluster=" + C, "auth=" + h, "profile=isolated", *extra)
-            assert isinstance(info, list)
-            print("inventory", fn, len(info), flush=True)
-
-        def policy(fn, **kw):
-            return {
-                fn: [
-                    {"profile": "isolated"},
-                    {"auth": h},
-                    *[{k: v} for k, v in kw.items()],
-                ]
-            }
-
-        def inventory(mode):
-            return sc(
-                "onec_" + mode + ".list",
-                "profile=isolated",
-                "cluster=" + C,
-                "auth=" + h,
-            )
-
-        counter = {
-            "collection_time": 60,
-            "group": "users",
-            "filter_type": "all",
-            "duration": True,
-        }
-        limit = {"counter": "monitor", "action": "none", "duration": 120}
-        flags = ["--cluster=" + C, *a._Legacy(a.__opts__, a.__pillar__).auth(h)]
-        a._run(
-            [
-                "profile",
-                "update",
-                "--name=restricted",
-                "--config=yes",
-                "--priv=no",
-                *flags,
-            ]
+    (registration,) = onec_infobase.list_(C, auth=h)
+    assert registration["name"] == "ibtest"
+    ib_id = registration["infobase"]
+    # No destructive action: validate live records from the newly created IB.
+    for fn, key, expected in [
+        ("onec_session.list", "app_id", "RAS"),
+        ("onec_connection.list", "application", "JobScheduler"),
+    ]:
+        activity = sc(
+            fn, "cluster=" + C, "auth=" + h, "profile=isolated", "infobase=" + ib_id
         )
-        assert inventory("profile")[0]["config"] == "yes"
-        run(
-            {
-                "monitor": policy("onec_counter.present", settings=counter),
-                "restricted": policy(
-                    "onec_profile.managed", settings={"config": False}
-                ),
-            }
-        )
-        assert inventory("profile")[0]["config"] == "no"
-        assert inventory("counter")[0]["duration"] == "analyze"
-        run({"monitor": policy("onec_counter.managed", settings={"cpu_time": True})})
-        assert inventory("counter")[0]["cpu_time"] == "analyze"
-        assert inventory("counter")[0]["duration"] == "analyze"
-        run({"observe": policy("onec_limit.present", settings=limit)})
-        assert inventory("limit")[0]["duration"] == "120"
-        sc(
-            "state.single",
-            "onec_counter.absent",
-            "name=monitor",
-            "confirm=monitor",
-            "auth=" + h,
-            "profile=isolated",
-            "test=False",
-            expected_error="COUNTER_BOUND",
-        )
-        run({"observe": policy("onec_limit.managed", settings={"duration": 130})})
-        assert inventory("limit")[0]["duration"] == "130"
-        run({"observe": policy("onec_limit.absent", confirm="observe")})
-        run({"monitor": policy("onec_counter.absent", confirm="monitor")})
-        assert not inventory("counter") and not inventory("limit")
+        assert all(row["infobase"] == ib_id for row in activity)
         print(
-            "Profile restriction, counters, passive limits and dependency guard OK",
+            "runtime",
+            fn,
+            len(activity),
+            expected,
+            "observed",
+            any(row.get(key) == expected for row in activity),
             flush=True,
         )
-    if resources:
-        for scope, uid in [("agent", None), ("cluster", C)]:
-            created = next(
-                row for row in a.admins(uid, scope + "1") if row["name"] == scope + "2"
-            )
-            assert created["read-only"] == ("yes" if uid is None else "no")
-        print("Agent reader and cluster writer verified", flush=True)
-    ib = next(i for i in a.infobases(C, h) if i["name"] == "ibtest")
-    assert a.infobase_info(C, ib["infobase"], h)["license-distribution"] == "deny"
+    for fn, extra in [
+        ("onec_storage.list", ["infobase=" + ib_id]),
+        ("onec_service.server_settings", ["server=" + S]),
+        ("onec_service.cluster_settings", []),
+    ]:
+        info = sc(fn, "cluster=" + C, "auth=" + h, "profile=isolated", *extra)
+        assert isinstance(info, list)
+        print("inventory", fn, len(info), flush=True)
+
+    def policy(fn, **kw):
+        return state(fn, auth=h, **kw)
+
+    def inventory(mode):
+        return sc(
+            "onec_" + mode + ".list",
+            "profile=isolated",
+            "cluster=" + C,
+            "auth=" + h,
+        )
+
+    counter = {
+        "collection_time": 60,
+        "group": "users",
+        "filter_type": "all",
+        "duration": True,
+    }
+    limit = {"counter": "monitor", "action": "none", "duration": 120}
+    client.run(
+        [
+            "profile",
+            "update",
+            "--name=restricted",
+            "--config=yes",
+            "--priv=no",
+            "--cluster=" + C,
+            *client.auth(h, scope="cluster"),
+        ]
+    )
+    assert inventory("profile")[0]["config"] == "yes"
+    run(
+        {
+            "monitor": policy("onec_counter.present", settings=counter),
+            "restricted": policy("onec_profile.managed", settings={"config": False}),
+        }
+    )
+    assert inventory("profile")[0]["config"] == "no"
+    assert inventory("counter")[0]["duration"] == "analyze"
+    run({"monitor": policy("onec_counter.managed", settings={"cpu_time": True})})
+    assert inventory("counter")[0]["cpu_time"] == "analyze"
+    assert inventory("counter")[0]["duration"] == "analyze"
+    run({"observe": policy("onec_limit.present", settings=limit)})
+    assert inventory("limit")[0]["duration"] == "120"
+    sc(
+        "state.single",
+        "onec_counter.absent",
+        "name=monitor",
+        "confirm=monitor",
+        "auth=" + h,
+        "profile=isolated",
+        "test=False",
+        expected_error="COUNTER_BOUND",
+    )
+    run({"observe": policy("onec_limit.managed", settings={"duration": 130})})
+    assert inventory("limit")[0]["duration"] == "130"
+    run({"observe": policy("onec_limit.absent", confirm="observe")})
+    run({"monitor": policy("onec_counter.absent", confirm="monitor")})
+    assert not inventory("counter") and not inventory("limit")
+    print(
+        "Profile restriction, counters, passive limits and dependency guard OK",
+        flush=True,
+    )
+    for scope, uid in [("agent", None), ("cluster", C)]:
+        created = next(
+            row
+            for row in onec_admin.list_(scope=scope, cluster=uid, auth=scope + "1")
+            if row["name"] == scope + "2"
+        )
+        assert created["read_only"] == ("yes" if uid is None else "no")
+    print("Agent reader and cluster writer verified", flush=True)
+    assert onec_infobase.list_(C, auth=h) == [registration]
+    assert ib_detail(ib_id)["license_distribution"] == "deny"
     run(
         {
             "ibtest": state(
-                "infobase_present",
+                "onec_infobase.managed",
                 auth=h,
-                db_server="127.0.0.1",
-                db_name="ibtest",
-                db_credential="pg",
-                create_database=False,
                 license_distribution=True,
             )
         }
     )
-    properties = a.infobase_info(C, ib["infobase"], h)
-    assert properties["license-distribution"] == "allow"
-    assert properties["scheduled-jobs-deny"] == "on"
+    properties = ib_detail(ib_id)
+    assert properties["license_distribution"] == "allow"
+    assert properties["scheduled_jobs_deny"] == "on"
     print("Independent license setting and unchanged IB UUID verified", flush=True)
     run(
         {
-            "ibtest": state("infobase_absent", infobase=ib["infobase"], auth=h),
-            "cluster2": state("admin_absent", scope="cluster", auth=h),
-            "agent2": state("admin_absent", auth="agent1"),
+            "ibtest": state("onec_infobase.absent", infobase=ib_id, auth=h),
+            "cluster2": state("onec_admin.absent", scope="cluster", auth=h),
+            "agent2": state("onec_admin.absent", scope="agent", auth="agent1"),
         }
     )
     subprocess.run(
@@ -553,40 +546,46 @@ with tempfile.TemporaryDirectory(dir=root) as td:
         check=True,
     )
 
-assert a.apply_rules(C, C, auth=h)["submitted"] == "partial"
-assert all(row["active"] == "yes" for row in a.rules(C, S, h))
-assert a.rules_managed(
-    C,
-    S,
-    [
-        {"rule-type": "auto"},
-        {"rule-type": "always", "priority": 1, "infobase-name": "qa1"},
-    ],
-    auth=h,
-    test=False,
-)
-assert a.rules_managed(
-    C,
-    S,
-    [{"rule-type": "always", "priority": 1, "infobase-name": "qa1"}],
-    prune=True,
-    auth=h,
-    test=False,
-)
-assert a.rules(C, S, h)[0]["priority"] == "1"
-assert not a.rules_managed(
-    C,
-    S,
-    [{"rule-type": "always", "priority": 1, "infobase-name": "qa1"}],
-    auth=h,
-    test=False,
-)
-assert a.infobase_present(
-    "restored", C, "127.0.0.1", "ibtest", "pg", False, auth=h, test=False
-)
-assert not a.infobase_present(
-    "restored", C, "127.0.0.1", "ibtest", "pg", False, auth=h, test=False
-)
+assert onec_rule.apply(C, confirm=C, auth=h)["submitted"] == "partial"
+active = onec_rule.list_(C, S, auth=h)
+assert len(active) == 2 and all(row["active"] == "yes" for row in active)
+keep = {"rule_type": "always", "priority": 1, "infobase_name": "qa1"}
+for rules, prune in [([{"rule_type": "auto"}, keep], False), ([keep], True)]:
+    previous = onec_rule.list_(C, S, auth=h)
+    for test, changed in phases:
+        changes = onec_rule.reconcile(C, S, rules=rules, prune=prune, auth=h, test=test)
+        assert bool(changes) == changed
+        current = onec_rule.list_(C, S, auth=h)
+        if test or not changed:
+            assert current == previous
+        else:
+            previous = current
+            assert [row["rule_type"] for row in current] == [
+                rule["rule_type"] for rule in rules
+            ]
+            assert current[-1]["priority"] == "1"
+assert not onec_rule.reconcile(C, S, rules=[keep], auth=h, test=False)
+assert not onec_infobase.list_(C, auth=h)
+for test, changed in phases:
+    changes = onec_infobase.ensure(
+        "restored",
+        C,
+        db_server="127.0.0.1",
+        db_name="ibtest",
+        db_credential="pg",
+        create_database=False,
+        auth=h,
+        test=test,
+    )
+    assert bool(changes) == changed
+    if test:
+        assert not onec_infobase.list_(C, auth=h)
+    else:
+        if changed:
+            restored = changes["infobase"]
+        assert onec_infobase.list_(C, auth=h) == [
+            {"name": "restored", "infobase": restored}
+        ]
 assert agent.poll() is None and ras.poll() is None
 print("Ordered rules and registration of existing DB OK", flush=True)
 shutdown()

@@ -1,2 +1,4 @@
 Лаборатория:
-  onec.cluster_named: []
+  onec_cluster.managed:
+    - settings:
+        name: Лаборатория

@@ -5,10 +5,11 @@
 | Код / ситуация | Действие оператора |
 |---|---|
 | `PROFILE_UNKNOWN`, `PROFILE_AMBIGUOUS`, `PROFILE_INVALID` | Проверить имя профиля в конфигурации minion, явный `bin_dir` и порт RAS. Не выбирать произвольный первый профиль. |
-| `TOOL_MISSING`, `RAS_UNAVAILABLE` | Отдельно проверить `onec.tools`, `onec.version`, `onec.clusters`, `onec_health.check`. Не перезапускать службы автоматически. |
-| `RAC_AUTH_AGENT`, `RAC_AUTH_CLUSTER`, `RAC_AUTH`, `RAC_ACCESS_DENIED` | Проверить область прав и ссылку на подготовленные реквизиты. Не пытаться повторить запись анонимно. |
+| `TOOL_MISSING`, `RAS_UNAVAILABLE` | Отдельно проверить `onec.tools`, `onec.version`, `onec_cluster.list`, `onec_health.check`. Не перезапускать службы автоматически. |
+| `RAC_AUTH_AGENT`, `RAC_AUTH_CLUSTER`, `RAC_AUTH`, `RAC_ACCESS_DENIED` | Проверить область прав и ссылку на подготовленные реквизиты. Для `onec_admin.list` указать `scope=agent` без `cluster` либо `scope=cluster` с UUID `cluster`. Не пытаться повторить запись анонимно. |
 | `RAC_STDERR`, `RAC_DECODE`, `RAC_PARSE`, `RAC_OUTPUT_LIMIT` | Не использовать ответ как список. Проверить локализацию, кодировку и лимиты. Ошибка чтения после мутации не отменяет её. |
 | `RAC_TIMEOUT`, `RAC_UNCONFIRMED`, `SERVICE_UNCONFIRMED`, `PROFILE_UNCONFIRMED` | Остановить очередь записей. Сверить идентификаторы, поля и зависимые ресурсы. Не посылать второй create, пока результат первого неизвестен. |
+| `RAC_VERSION_REQUIRED` | На RAC 8.5.1.1423 чтение без версии не даёт права на обновление. Не подставлять выдуманную версию и не считать пробный план разрешением на запись. См. [формат ТНФ](legacy-rules.md). |
 | `RAC_VERSION_CONFLICT` | Перечитать объект либо список правильного уровня и заново согласовать план. Не подставлять свежую версию в устаревший план автоматически. |
 | `ONEC_BUSY`, `ONEC_LOCK_UNAVAILABLE` | Проверить `onec_health.writer_status`, выполняемую работу и владельца локального `cachedir`. Не удалять lock-файл. Это не распределённая блокировка. |
 | `RAC_LICENSE_REQUIRED`, `IBCMD_LICENSE_CONTEXT`, `IBCMD_SIGNAL` | Проверить лицензирование и сборку на согласованном стенде. Сигнал не доказывает причину сбоя. Не использовать частичные файлы. |

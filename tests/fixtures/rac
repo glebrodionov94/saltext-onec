@@ -8,7 +8,11 @@ args = sys.argv[1:]
 if args == ['cluster','list','localhost:1545']:
     print('cluster :',uid)
     print('name :',p.read_text() if p.exists() else 'old')
-elif args == ['cluster','update','--cluster='+uid,'--name=Лаборатория','localhost:1545'] and not p.exists():
+elif args == ['cluster','info','--cluster='+uid,'--get-data-version','localhost:1545']:
+    print('cluster :',uid)
+    print('name :',p.read_text() if p.exists() else 'old')
+    print('data-version :','bb' if p.exists() else 'aa')
+elif args == ['cluster','update','--cluster='+uid,'--data-version=aa','--name=Лаборатория','localhost:1545'] and not p.exists():
     p.write_text('Лаборатория')
 else:
     sys.exit(1)

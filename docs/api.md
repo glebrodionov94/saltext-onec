@@ -1,13 +1,10 @@
-# Публичные сигнатуры saltext-onec 1.1.0rc2
+# Публичные сигнатуры saltext-onec 2.0.0rc1
 Префиксы `modules.` и `states.` здесь обозначают тип интерфейса. В salt-call и SLS их не пишут. `None` означает отсутствие явного аргумента. Справочник фиксируется вручную при пересмотре контракта; тесты не обновляют его. Ограничения см. в [матрице](compatibility.md), переход со старых имён — в [миграции](migration.md).
 
 ## Execution
 
 ```text
 modules.onec.capabilities(mode=None, profile=None, connection=None)
-modules.onec.clusters(profile=None, connection=None)
-modules.onec.dump_file(db_path, destination, profile=None, connection=None)
-modules.onec.rename_cluster(cluster, name, test=True, profile=None, connection=None)
 modules.onec.tools(profile=None, connection=None)
 modules.onec.version(tool='rac', profile=None, connection=None)
 modules.onec.versions()
@@ -59,21 +56,6 @@ modules.onec_profile.list(cluster, auth=None, profile=None, connection=None)
 modules.onec_profile.remove(name, cluster, confirm, expected_data_version, auth=None, profile=None, test=True, connection=None)
 modules.onec_profile.revoke(name, cluster, category, entry, confirm, expected_data_version, auth=None, profile=None, test=True, connection=None)
 modules.onec_profile.update(name, cluster, settings, auth=None, profile=None, test=True, connection=None)
-modules.onec_rac.admin_absent(name, cluster=None, auth=None, test=True, profile=None, connection=None)
-modules.onec_rac.admin_present(name, credential, cluster=None, auth=None, bootstrap=False, test=True, profile=None, connection=None)
-modules.onec_rac.admins(cluster=None, auth=None, profile=None, connection=None)
-modules.onec_rac.apply_rules(cluster, confirm, mode='partial', auth=None, profile=None, connection=None)
-modules.onec_rac.cluster_managed(cluster, settings, agent_auth=None, test=True, profile=None, connection=None)
-modules.onec_rac.infobase_absent(name, cluster, infobase, auth=None, test=True, profile=None, connection=None)
-modules.onec_rac.infobase_info(cluster, infobase, auth=None, profile=None, connection=None)
-modules.onec_rac.infobase_present(name, cluster, db_server, db_name, db_credential=None, create_database=False, locale='ru_RU', scheduled_jobs_deny=None, sessions_deny=None, descr=None, auth=None, test=True, profile=None, license_distribution=None, connection=None)
-modules.onec_rac.infobases(cluster, auth=None, profile=None, connection=None)
-modules.onec_rac.rules(cluster, server, auth=None, profile=None, connection=None)
-modules.onec_rac.rules_managed(cluster, server, desired, prune=False, auth=None, test=True, profile=None, connection=None)
-modules.onec_rac.server_managed(cluster, server, settings, auth=None, test=True, profile=None, connection=None)
-modules.onec_rac.servers(cluster, auth=None, profile=None, connection=None)
-modules.onec_rac.sessions(cluster, infobase=None, auth=None, profile=None, connection=None)
-modules.onec_rac.terminate_session(cluster, session, confirm=None, auth=None, profile=None, connection=None)
 modules.onec_rule.apply(cluster, confirm, mode='partial', auth=None, profile=None, connection=None)
 modules.onec_rule.ensure(cluster, server, rule_type, position=None, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, auth=None, profile=None, test=True, connection=None)
 modules.onec_rule.info(cluster, server, rule, auth=None, profile=None, connection=None)
@@ -107,7 +89,6 @@ modules.onec_storage.list(cluster, infobase, auth=None, profile=None, connection
 ## State
 
 ```text
-states.onec.cluster_named(name, cluster=None, profile=None, connection=None)
 states.onec_admin.absent(name, scope=None, cluster=None, auth=None, profile=None, connection=None)
 states.onec_admin.present(name, scope=None, credential=None, cluster=None, auth=None, bootstrap=False, read_only=False, os_user=None, profile=None, connection=None)
 states.onec_agent.managed(name, settings, auth=None, profile=None, connection=None)
@@ -128,13 +109,6 @@ states.onec_profile.acl_absent(name, category, entry, confirm, expected_data_ver
 states.onec_profile.acl_present(name, category, entry, digest, confirm, expected_data_version, cluster=None, auth=None, profile=None, connection=None)
 states.onec_profile.managed(name, settings, cluster=None, auth=None, profile=None, connection=None)
 states.onec_profile.present(name, cluster=None, auth=None, profile=None, connection=None)
-states.onec_rac.admin_absent(name, cluster=None, auth=None, scope=None, profile=None, connection=None)
-states.onec_rac.admin_present(name, credential, cluster=None, auth=None, bootstrap=False, scope=None, profile=None, connection=None)
-states.onec_rac.cluster_managed(name, cluster=None, settings=None, agent_auth=None, profile=None, connection=None)
-states.onec_rac.infobase_absent(name, cluster=None, infobase=None, auth=None, profile=None, connection=None)
-states.onec_rac.infobase_present(name, cluster=None, db_server=None, db_name=None, db_credential=None, create_database=False, locale='ru_RU', scheduled_jobs_deny=None, sessions_deny=None, descr=None, auth=None, profile=None, license_distribution=None, connection=None)
-states.onec_rac.rules_managed(name, cluster=None, server=None, desired=None, prune=False, auth=None, profile=None, agent_host=None, agent_port=None, connection=None)
-states.onec_rac.server_managed(name, cluster=None, server=None, settings=None, auth=None, profile=None, agent_host=None, agent_port=None, connection=None)
 states.onec_rule.absent(name, rule_type, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, cluster=None, server=None, agent_host=None, agent_port=None, auth=None, profile=None, connection=None)
 states.onec_rule.managed(name, rules, cluster=None, server=None, agent_host=None, agent_port=None, prune=False, auth=None, profile=None, connection=None)
 states.onec_rule.present(name, rule_type, position=None, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, cluster=None, server=None, agent_host=None, agent_port=None, auth=None, profile=None, connection=None)

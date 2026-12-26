@@ -23,9 +23,9 @@ def client(private_minion, monkeypatch):
         state,
         "__salt__",
         {
-            "onec.clusters": lambda **k: [{"cluster": C}],
-            "onec_rac.servers": lambda **k: [
-                {"server": S, "agent-port": "1640", "agent-host": "worker"}
+            "onec_cluster.list": lambda **k: [{"cluster": C}],
+            "onec_server.list": lambda **k: [
+                {"server": S, "agent_port": "1640", "agent_host": "worker"}
             ],
         },
     )

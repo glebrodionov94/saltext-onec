@@ -1,5 +1,11 @@
 # История изменений
 
+## 2.0.0rc1 — удаление старого API Salt
+
+* **Несовместимое изменение:** удалены execution и state `onec_rac`, state `onec.cluster_named`, execution `onec.clusters`, `onec.rename_cluster`, `onec.dump_file`. См. [таблицу перехода с 1.x](docs/migration.md).
+* Выбор кластера и рабочего сервера в states использует `onec_cluster.list` и `onec_server.list`. Существующие ресурсные сигнатуры и поддержка чтения старых версий RAC сохранены.
+* Удалены переадресации Python для `capabilities`, `discovery`, `parser`, `targets`, `transport` в корне `saltext.onec`. Их реализации остаются в `saltext.onec.utils`.
+
 ## 1.1.0rc2 — адресные требования назначения и проверка нагрузки
 
 * Добавлены `onec_rule.present` и `onec_rule.absent`, чтение `info` и `pending`, проверяемый селектор `LicenseService` и отдельное требование с пустым типом. [Размещение сервиса](docs/licensing.md). Автоматической активации нет.

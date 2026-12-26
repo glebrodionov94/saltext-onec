@@ -1,20 +1,41 @@
-# Переход на интерфейс 1.0
+# Переход с 1.x на 2.x
 
-Используйте [сигнатуры](api.md) и [примеры](resources.md). В SLS только одна точка: `onec_infobase.present`, не `onec_rac.infobase.present`. Слой совместимости `onec_rac` сохранён на время миграции. Не управляйте одной целью сразу из двух состояний. Реализация на Python не зависит от стороннего API, Vault или формулы.
+Старые имена удалены без переадресации. Сначала переведите вызовы CLI, SLS, requisites и обращения через `__salt__` на ресурсные модули. Не управляйте одной целью сразу из двух состояний. Удаление прежнего API Salt не отключает чтение старых форматов RAC.
 
-| Прежняя execution-функция | Ресурсный API |
+## Execution
+
+| 1.x | 2.x |
 |---|---|
-| `onec_rac.servers`, `server_managed` | `onec_server.list`, `onec_server.update` |
-| `onec.clusters`, `onec_rac.cluster_managed` | `onec_cluster.list`, `onec_cluster.update` |
-| `onec_rac.admins`, `admin_present`, `admin_absent` | `onec_admin.list`, `onec_admin.ensure`, `onec_admin.remove` |
-| `onec_rac.infobases`, `infobase_info`, `infobase_present`, `infobase_absent` | `onec_infobase.list`, `info`, `ensure`, `unregister` |
-| `onec_rac.rules`, `rules_managed`, `apply_rules` | `onec_rule.list`, `reconcile`, `apply` |
-| `onec_rac.sessions`, `terminate_session` | `onec_session.list`, `terminate` |
-| `onec.dump_file` | `onec_ibcmd.dump_file` (экспериментально, см. ограничения) |
+| `onec.clusters` | `onec_cluster.list` |
+| `onec.rename_cluster`, `onec_rac.cluster_managed` | `onec_cluster.update` |
+| `onec_rac.servers`, `onec_rac.server_managed` | `onec_server.list`, `onec_server.update` |
+| `onec_rac.admins`, `onec_rac.admin_present`, `onec_rac.admin_absent` | `onec_admin.list`, `onec_admin.ensure`, `onec_admin.remove` |
+| `onec_rac.infobases`, `onec_rac.infobase_info` | `onec_infobase.list`, `onec_infobase.info` |
+| `onec_rac.infobase_present`, `onec_rac.infobase_absent` | `onec_infobase.ensure`, `onec_infobase.unregister` |
+| `onec_rac.rules`, `onec_rac.rules_managed`, `onec_rac.apply_rules` | `onec_rule.list`, `onec_rule.reconcile`, `onec_rule.apply` |
+| `onec_rac.sessions`, `onec_rac.terminate_session` | `onec_session.list`, `onec_session.terminate` |
+| `onec.dump_file` | `onec_ibcmd.dump_file` ([ограничения](ibcmd.md)) |
 
-Таблица не означает, что аргументы позиционно совместимы. Используйте именованные параметры. Для `onec_admin` задайте `scope`; указывайте явный UUID в execution при работе с кластером. Передавайте `agent_auth` отдельно от `auth`. Используйте `settings` с ключами `snake_case`. Не смешивайте ключи с дефисом и подчёркиванием. Публичный `list` объявляется в Python как `list_`. В ходе миграции проверьте потребителей ответов: в старом API встречались ключи RAC с дефисами. Невозможность чтения не равна отсутствию объекта.
+## States
+
+| 1.x | 2.x |
+|---|---|
+| `onec.cluster_named`, `onec_rac.cluster_managed` | `onec_cluster.managed` |
+| `onec_rac.server_managed` | `onec_server.managed` |
+| `onec_rac.admin_present`, `onec_rac.admin_absent` | `onec_admin.present`, `onec_admin.absent` |
+| `onec_rac.infobase_present`, `onec_rac.infobase_absent` | `onec_infobase.present`, `onec_infobase.absent` |
+| `onec_rac.rules_managed` | `onec_rule.managed` |
+
+Сверьте [сигнатуры](api.md) и [примеры](resources.md). Используйте именованные аргументы: порядок изменился. Например, у `onec_infobase.info` третий аргумент — `name`, а не `auth`. Снятие регистрации ИБ не удаляет саму БД.
+
+* Для изменения имени кластера передавайте `settings: {name: Лаборатория}`. ID состояния — только метка. Запись требует версии данных, для авторизации агента используйте `agent_auth`, не `auth`.
+* Для администраторов обязателен `scope: agent` или `scope: cluster`. В execution для операций над конкретным кластером укажите его UUID. В states с автовыбором без UUID должен быть ровно один кластер.
+* Для списка ТНФ замените `desired` на `rules`. В параметрах и результатах используйте `snake_case` (`agent_host`, `agent_port` вместо `agent-host`, `agent-port`). Активация — отдельная команда. `onec_session.terminate` требует повторить UUID сеанса в `confirm`.
+* Для занятого пути выгрузки обрабатывайте `SettingsError` с `IBCMD_EXISTS` вместо `FileExistsError`. Для внутренних импортов `capabilities`, `discovery`, `parser`, `targets`, `transport` используйте `saltext.onec.utils`, а не корень `saltext.onec`. Это не публичный API Salt.
 
 ## Обновление и возврат пакета
+
+Проверьте, нет ли дублирующих файлов в `_modules`, `_states` и кэше синхронизации. Используйте новый процесс Salt: в `sys.list_functions 'onec*'` и `sys.list_state_functions 'onec*'` не должно быть `onec_rac.*`. В `onec` остались только `versions`, `tools`, `version`, `capabilities` в execution.
 
 1. Сохраните предыдущий wheel, контрольную сумму, профили подключения и эталонный снимок ресурсов. Остановите параллельное управление с других миньонов. Согласуйте окно сопровождения; чистый пробный запуск не доказывает наличие прав записи.
 2. В отдельном окружении Python **того же Salt** проверьте SHA-256 артефакта, установку без сети и зависимости. Установите wheel отдельно от исходников; проверьте `sys.list_functions`, `sys.list_state_functions`, `onec.version`, `onec_health.check`. Не устанавливайте в системный minion без отдельного согласования.

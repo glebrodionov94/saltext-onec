@@ -5,7 +5,7 @@ from unittest.mock import Mock, call
 import pytest
 
 from saltext.onec.clients import rules
-from saltext.onec.modules import onec_rac, onec_rule
+from saltext.onec.modules import onec_rule
 from saltext.onec.utils import transport
 
 C = "abcdef01-1234-4321-8123-123456789abc"
@@ -59,8 +59,7 @@ def test_plain_rule_inventory_is_ordered_opaque_and_projected(monkeypatch, norma
         monkeypatch.setattr(onec_rule, "_client", lambda profile: client)
         assert onec_rule.list_(C, S, auth="operator") == expected
     else:
-        monkeypatch.setattr(onec_rac, "_Legacy", lambda *args: client)
-        assert onec_rac.rules(C, S, auth="operator") == [
+        assert rules.rules(client, C, S, auth="operator") == [
             {k.replace("_", "-"): v for k, v in row.items()} for row in expected
         ]
     client.auth.assert_called_once_with("operator")

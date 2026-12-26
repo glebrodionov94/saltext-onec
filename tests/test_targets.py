@@ -3,8 +3,13 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from saltext.onec.states import onec as legacy
-from saltext.onec.states import onec_rac as state
+from saltext.onec.states import (
+    onec_admin,
+    onec_cluster,
+    onec_infobase,
+    onec_rule,
+    onec_server,
+)
 
 pytestmark = pytest.mark.usefixtures("private_minion")
 
@@ -16,24 +21,24 @@ class Targets(unittest.TestCase):
     def setUp(self):
         self.listing = Mock(return_value=[{"cluster": C, "name": "only"}])
         self.call = Mock(return_value={})
-        for mod in (state, legacy):
-            env = {"onec.clusters": self.listing, "onec.rename_cluster": self.call}
-            env.update(
-                {
-                    "onec_rac." + fn: self.call
-                    for fn in (
-                        "admin_present",
-                        "admin_absent",
-                        "server_managed",
-                        "cluster_managed",
-                        "infobase_present",
-                        "infobase_absent",
-                        "rules_managed",
-                    )
-                }
-            )
+        self.env = {"onec_cluster.list": self.listing}
+        self.env.update(
+            {
+                fn: self.call
+                for fn in (
+                    "onec_admin.ensure",
+                    "onec_admin.remove",
+                    "onec_server.update",
+                    "onec_cluster.update",
+                    "onec_infobase.ensure",
+                    "onec_infobase.unregister",
+                    "onec_rule.reconcile",
+                )
+            }
+        )
+        for mod in (onec_admin, onec_cluster, onec_server, onec_infobase, onec_rule):
             for k, v in [
-                ("__salt__", env),
+                ("__salt__", self.env),
                 ("__opts__", {**mod.__opts__, "test": False}),
             ]:
                 change = patch.object(mod, k, v)
@@ -42,15 +47,15 @@ class Targets(unittest.TestCase):
 
     def test_auto_for_every_cluster_state(self):
         for func in [
-            lambda: state.server_managed(
-                "w", server=S, settings={"connections-limit": 256}
+            lambda: onec_server.managed(
+                "w", server=S, settings={"connections_limit": 256}
             ),
-            lambda: state.rules_managed("r", server=S, desired=[]),
-            lambda: state.infobase_present("b", db_server="localhost", db_name="demo"),
-            lambda: state.infobase_absent("b", infobase=S),
-            lambda: state.cluster_managed("c", settings={"name": "test"}),
-            lambda: state.admin_present("admin", "admin", scope="cluster"),
-            lambda: state.admin_absent("admin", scope="cluster"),
+            lambda: onec_rule.managed("r", server=S, rules=[]),
+            lambda: onec_infobase.present("b", db_server="localhost", db_name="demo"),
+            lambda: onec_infobase.absent("b", infobase=S),
+            lambda: onec_cluster.managed("c", settings={"name": "test"}),
+            lambda: onec_admin.present("admin", credential="admin", scope="cluster"),
+            lambda: onec_admin.absent("admin", scope="cluster"),
         ]:
             self.listing.reset_mock()
             self.call.reset_mock()
@@ -61,8 +66,6 @@ class Targets(unittest.TestCase):
             self.listing.assert_called_once_with(profile=selection)
             self.assertIs(self.listing.call_args.kwargs["profile"], selection)
             self.assertEqual(self.call.call_args.kwargs["cluster"], C)
-        self.assertTrue(legacy.cluster_named("demo")["result"])
-        self.assertEqual(self.call.call_args.args[0], C)
 
     def test_fail_closed(self):
         for rows in [
@@ -74,8 +77,8 @@ class Targets(unittest.TestCase):
         ]:
             self.listing.return_value = rows
             for dry in (True, False):
-                state.__opts__["test"] = dry
-                ret = state.infobase_absent("db", infobase=S)
+                onec_infobase.__opts__["test"] = dry
+                ret = onec_infobase.absent("db", infobase=S)
                 self.assertIs(ret["result"], False)
                 self.assertFalse(ret["changes"])
                 self.assertIn("cluster", ret["comment"])
@@ -83,19 +86,19 @@ class Targets(unittest.TestCase):
 
     def test_connection_error_does_not_trigger_write(self):
         self.listing.side_effect = RuntimeError("sensitive")
-        ret = state.cluster_managed("c", settings={"name": "demo"})
+        ret = onec_cluster.managed("c", settings={"name": "demo"})
         self.assertFalse(ret["result"])
         self.assertNotIn("sensitive", str(ret))
         self.call.assert_not_called()
 
     def test_explicit_and_agent_scope(self):
-        state.admin_present("u", "a")
+        onec_admin.present("u", scope="agent", credential="a")
         self.assertIsNone(self.call.call_args.kwargs["cluster"])
-        state.admin_absent("u", scope="agent")
+        onec_admin.absent("u", scope="agent")
         self.assertIsNone(self.call.call_args.kwargs["cluster"])
-        state.admin_present("u", "a", cluster=C)
+        onec_admin.present("u", scope="cluster", credential="a", cluster=C)
         self.assertEqual(self.call.call_args.kwargs["cluster"], C)
-        state.server_managed("s", C, S, {"connections-limit": 25})
+        onec_server.managed("s", {"connections_limit": 25}, cluster=C, server=S)
         self.assertEqual(self.call.call_args.kwargs["cluster"], C)
         self.listing.assert_not_called()
         self.call.reset_mock()
@@ -106,7 +109,7 @@ class Targets(unittest.TestCase):
             (None, False),
         ]:
             self.assertFalse(
-                state.admin_absent("u", scope=scope, cluster=cluster)["result"]
+                onec_admin.absent("u", scope=scope, cluster=cluster)["result"]
             )
         self.call.assert_not_called()
         self.listing.assert_not_called()
@@ -114,14 +117,14 @@ class Targets(unittest.TestCase):
     def test_worker_by_host_port(self):
         listing = Mock(
             return_value=[
-                {"server": C, "agent-host": "HOST", "agent-port": "1640"},
-                {"server": S, "agent-host": "host", "agent-port": "1540"},
+                {"server": C, "agent_host": "HOST", "agent_port": "1640"},
+                {"server": S, "agent_host": "host", "agent_port": "1540"},
             ]
         )
-        state.__salt__["onec_rac.servers"] = listing
+        self.env["onec_server.list"] = listing
         for fn, extra in [
-            (state.server_managed, {"settings": {"connections-limit": 250}}),
-            (state.rules_managed, {"desired": []}),
+            (onec_server.managed, {"settings": {"connections_limit": 250}}),
+            (onec_rule.managed, {"rules": []}),
         ]:
             ret = fn(
                 "job",
@@ -142,9 +145,9 @@ class Targets(unittest.TestCase):
             self.listing.assert_called_with(profile="green")
 
     def test_worker_target_conflicts(self):
-        state.__salt__["onec_rac.servers"] = Mock(
+        self.env["onec_server.list"] = Mock(
             return_value=[
-                {"server": uid, "agent-host": "srv", "agent-port": "1540"}
+                {"server": uid, "agent_host": "srv", "agent_port": "1540"}
                 for uid in (C, S)
             ]
         )
@@ -157,7 +160,7 @@ class Targets(unittest.TestCase):
             {"agent_host": "srv", "agent_port": True},
             {},
         ]:
-            ret = state.rules_managed("x", desired=[], prune=True, **args)
+            ret = onec_rule.managed("x", rules=[], prune=True, **args)
             self.assertFalse(ret["result"])
             self.assertFalse(ret["changes"])
         self.call.assert_not_called()

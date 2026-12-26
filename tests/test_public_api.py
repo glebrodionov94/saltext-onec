@@ -11,7 +11,7 @@ import pytest
 @pytest.mark.parametrize("kind", ["modules", "states"])
 def test_contract(kind):
     contract = Path(__file__).resolve().parents[1] / "docs" / "api.md"
-    assert contract.exists(), "Missing reviewed 1.0 signature reference"
+    assert contract.exists(), "Missing reviewed API signature reference"
     published = [
         line
         for line in contract.read_text(encoding="utf-8").splitlines()
@@ -36,3 +36,32 @@ def test_contract(kind):
             actual.append(f"{kind}.{item.name}.{name}{sig}")
     assert published and sorted(actual) == sorted(published)
     assert len({line.split("(")[0] for line in actual}) == len(actual)
+
+
+def test_platform_module_has_no_resource_actions():
+    from saltext.onec.modules import onec
+
+    assert {
+        name
+        for name, fn in inspect.getmembers(onec, inspect.isfunction)
+        if not name.startswith("_") and fn.__module__ == onec.__name__
+    } == {"version", "versions", "tools", "capabilities"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "modules.onec_rac",
+        "states.onec_rac",
+        "states.onec",
+        "targets",
+        "discovery",
+        "transport",
+        "parser",
+        "capabilities",
+    ],
+)
+def test_removed_imports_absent_from_distribution(name):
+    from importlib.util import find_spec
+
+    assert find_spec("saltext.onec." + name) is None

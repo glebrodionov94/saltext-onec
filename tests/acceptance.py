@@ -133,6 +133,14 @@ def main():
                         fn = "list" if node.name == "list_" else node.name
                         expected.add(f"{path.stem}.{fn}")
             actual = set(call(method, "onec*"))
+            # A stale file from an older wheel must not revive the removed API.
+            assert not any(key.startswith("onec_rac.") for key in actual)
+            common = {key for key in actual if key.startswith("onec.")}
+            assert common == (
+                {"onec.tools", "onec.versions", "onec.version", "onec.capabilities"}
+                if group == "modules"
+                else set()
+            )
             assert actual == expected and expected, (
                 method,
                 expected - actual,
@@ -141,10 +149,10 @@ def main():
             print("Salt registered", group, len(actual), flush=True)
 
         for args, code in [
-            (["onec.clusters", "profile=missing"], "PROFILE_UNKNOWN"),
-            (["onec_rac.servers", "cluster=broken"], "UUID"),
+            (["onec_cluster.list", "profile=missing"], "PROFILE_UNKNOWN"),
+            (["onec_server.list", "cluster=broken"], "UUID"),
             (
-                ["onec_rac.servers", "cluster=abcdef01-1234-4321-8123-123456789abc"],
+                ["onec_server.list", "cluster=abcdef01-1234-4321-8123-123456789abc"],
                 "RAC_FAILED",
             ),
         ]:
@@ -174,7 +182,7 @@ def main():
             ]:
                 data = call("state.apply", sls, f"test={dry}")
                 assert list(data) == [
-                    "onec_|-Лаборатория_|-Лаборатория_|-cluster_named"
+                    "onec_cluster_|-Лаборатория_|-Лаборатория_|-managed"
                 ], data
                 state = next(iter(data.values()))
                 assert (
@@ -207,15 +215,13 @@ def main():
             {"platform_version": VERSION, "ras": ENDPOINT, "timeout": TIMEOUT}
         )
         (root / "sls/direct.sls").write_text(
-            "Лаборатория:\n  onec.cluster_named:\n    - connection: "
-            + connection
-            + "\n"
+            (FIX / "demo.sls").read_text() + "    - connection: " + connection + "\n"
         )
-        assert call("onec.clusters", "connection=" + connection) == [
+        assert call("onec_cluster.list", "connection=" + connection) == [
             {"cluster": UID, "name": "old"}
         ]
         apply("direct", selected / "fixture-name")
-        assert call("onec.clusters", "connection=" + connection) == [
+        assert call("onec_cluster.list", "connection=" + connection) == [
             {"cluster": UID, "name": "Лаборатория"}
         ]
 

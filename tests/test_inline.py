@@ -5,8 +5,8 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.onec.clients import rac
-from saltext.onec.modules import onec, onec_cluster, onec_rac, onec_server
-from saltext.onec.states import onec as legacy
+from saltext.onec.modules import onec, onec_cluster, onec_server
+from saltext.onec.states import onec_cluster as clusters
 from saltext.onec.states import onec_server as servers
 from saltext.onec.utils import discovery, transport
 
@@ -97,31 +97,56 @@ def test_bad_selection(params, choose, monkeypatch):
 @pytest.mark.parametrize("selection", [None, {"ras": "new:1545", "timeout": 7}])
 def test_state_one_selection_through_write(choose, selection, monkeypatch):
     seen = []
-    replies = iter(["old", "old", None, "new", "new", "new"])
+    endpoint = (selection or {}).get("ras", "localhost:1545")
+    listing = ["cluster", "list", endpoint]
+    info = ["cluster", "info", "--cluster=" + C, "--get-data-version", endpoint]
+    update = [
+        "cluster",
+        "update",
+        "--cluster=" + C,
+        "--data-version=abc",
+        "--name=new",
+        endpoint,
+    ]
+    old = f"cluster : {C}\nname : old\n"
+    new = f"cluster : {C}\nname : new\n"
+    replies = iter(
+        [
+            (listing, old),
+            (info, old + "data-version : abc\n"),
+            (update, ""),
+            (info, new + "data-version : def\n"),
+            (listing, new),
+            (info, new + "data-version : def\n"),
+        ]
+    )
 
     def run(cfg, tool, args):
         seen.append(cfg)
-        assert args[-1] == (selection or {}).get("ras", "localhost:1545")
-        value = next(replies)
-        if value is None:
-            assert args[1] == "update"
-            return ""
-        assert args[1] == "list"
-        return f"cluster : {C}\nname : {value}\n"
+        expected, response = next(replies)
+        assert tool == "rac" and args == expected
+        assert cfg.timeout == (selection or {}).get("timeout", 60)
+        return response
 
-    monkeypatch.setattr(onec, "_execute", run)
+    monkeypatch.setattr(rac, "run", run)
     monkeypatch.setattr(
-        legacy,
+        clusters,
         "__salt__",
-        {"onec.clusters": onec.clusters, "onec.rename_cluster": onec.rename_cluster},
+        {
+            "onec_cluster.list": onec_cluster.list_,
+            "onec_cluster.update": onec_cluster.update,
+        },
     )
-    monkeypatch.setitem(legacy.__opts__, "test", False)
-    result = legacy.cluster_named("new", connection=selection)
-    assert result["result"] is True and result["changes"]["name"]["new"] == "new"
+    monkeypatch.setitem(clusters.__opts__, "test", False)
+    result = clusters.managed("label", settings={"name": "new"}, connection=selection)
+    assert result["result"] is True and result["changes"] == {
+        "name": {"old": "old", "new": "new"}
+    }, result
     assert len(seen) == 4 and all(cfg is seen[0] for cfg in seen)
     assert choose.call_count == 1
-    repeat = legacy.cluster_named("new", connection=selection)
+    repeat = clusters.managed("label", settings={"name": "new"}, connection=selection)
     assert repeat["result"] is True and not repeat["changes"] and choose.call_count == 2
+    assert len(seen) == 6 and seen[4] is seen[5] and seen[4] is not seen[0]
 
 
 @pytest.mark.parametrize(
@@ -136,27 +161,30 @@ def test_unknown_windows_encoding():
         transport.windows_encoding(437)
 
 
-def test_worker_chain(choose, monkeypatch):
+@pytest.mark.parametrize("selection", [None, {"ras": "secondary:2545"}])
+def test_worker_chain(choose, selection, monkeypatch):
     seen = []
 
     def run(cfg, tool, args):
         seen.append(cfg)
-        assert args[-1] == "secondary:2545"
+        assert tool == "rac" and args[-1] == (selection or {}).get(
+            "ras", "localhost:1545"
+        )
         if args[:2] == ["cluster", "list"]:
             return f"cluster : {C}\nname : demo\n"
+        assert "--cluster=" + C in args
         if args[:2] == ["server", "list"]:
             return f"server : {S}\nagent-host : single\nagent-port : 1540\n"
         assert args[:2] == ["server", "info"] and "--server=" + S in args
         return f"server : {S}\nconnections-limit : 12\ndata-version : abc\n"
 
-    monkeypatch.setattr(onec, "_execute", run)
     monkeypatch.setattr(rac, "run", run)
     monkeypatch.setattr(
         servers,
         "__salt__",
         {
-            "onec.clusters": onec.clusters,
-            "onec_rac.servers": onec_rac.servers,
+            "onec_cluster.list": onec_cluster.list_,
+            "onec_server.list": onec_server.list_,
             "onec_server.update": onec_server.update,
         },
     )
@@ -164,9 +192,11 @@ def test_worker_chain(choose, monkeypatch):
         "single",
         settings={"connections_limit": 18},
         agent_port=1540,
-        connection={"ras": "secondary:2545"},
+        connection=selection,
     )
-    assert ret["result"] is None and ret["changes"], ret
+    assert ret["result"] is None and ret["changes"] == {
+        "connections_limit": {"old": "12", "new": "18"}
+    }, ret
     assert (
         len(seen) == 3
         and all(cfg is seen[0] for cfg in seen)
@@ -174,7 +204,7 @@ def test_worker_chain(choose, monkeypatch):
     )
     refused = servers.managed("single", settings={}, profile="prod", connection={})
     assert refused["result"] is False and "CONNECTION_CONFLICT" in refused["comment"]
-    assert len(seen) == 3
+    assert len(seen) == 3 and choose.call_count == 1
 
 
 def test_local_tool_selection(choose, monkeypatch):
