@@ -1,6 +1,7 @@
 """Legacy TNF through Salt states, execution modules and RAC, without a subprocess."""
 
 import os
+import sys
 
 import pytest
 
@@ -31,7 +32,8 @@ def spec(rule):
 
 
 class LegacyRac:
-    def __init__(self):
+    def __init__(self, build):
+        self.build = build
         self.rows = []
         self.writes = []
         self.probes = set()
@@ -43,10 +45,11 @@ class LegacyRac:
         assert conn.ras == CONNECTION["ras"] and conn.timeout == CONNECTION["timeout"]
         self.connections.append(conn)
         args = argv[1:]
-        if args[-1] == conn.ras:
-            args = args[:-1]
-        else:
+        if args[0] == "--version":
             assert args == ["--version"]
+        else:
+            assert args[-1] == conn.ras
+            args = args[:-1]
         if args == [
             "rule",
             "list",
@@ -55,7 +58,8 @@ class LegacyRac:
             "--get-data-version",
         ]:
             self.probes.add("unsupported")
-            return 1, b"", "Ошибка разбора параметра: --get-data-version\r\n".encode()
+            rc = 1 if self.build == BUILD else 255
+            return rc, b"", "Ошибка разбора параметра: --get-data-version\r\n".encode()
         return 0, self.reply(args).encode(), b""
 
     def reply(self, args):
@@ -65,7 +69,7 @@ class LegacyRac:
             return f"server : {S}\nagent-host : worker\nagent-port : 1640\n"
         if args in (["--version"], ["agent", "version"]):
             self.probes.add(args[0])
-            return BUILD + "\n"
+            return self.build + "\n"
         if args == ["service", "list", "--cluster=" + C]:
             self.probes.add("service")
             return "name : LicenseService\ndescr : Сервис лицензирования\n"
@@ -115,9 +119,17 @@ class LegacyRac:
         return f"rule : {uid}\n" if action == "insert" else ""
 
 
-@pytest.fixture
-def rac(private_minion, monkeypatch, tmp_path):
-    fake = LegacyRac()
+@pytest.fixture(
+    params=[
+        BUILD,
+        pytest.param(
+            "8.3.27.1559",
+            marks=pytest.mark.skipif(sys.platform != "linux", reason="Linux RAC only"),
+        ),
+    ]
+)
+def rac(private_minion, monkeypatch, tmp_path, request):
+    fake = LegacyRac(request.param)
     # Only replace installation discovery and the process boundary, not the parser.
     (tmp_path / ("rac.exe" if os.name == "nt" else "rac")).touch()
     monkeypatch.setattr(discovery, "select", lambda *a, **kw: tmp_path)

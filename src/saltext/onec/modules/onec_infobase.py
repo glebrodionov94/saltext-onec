@@ -5,6 +5,7 @@ from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import write_policy as _policy
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_infobase"
@@ -96,6 +97,7 @@ def ensure(
     dbms="PostgreSQL",
     verify_delays=None,
     connection=None,
+    write_policy="strict",
 ):
     """Register an infobase or reconcile its requested properties.
 
@@ -109,12 +111,18 @@ def ensure(
     ``create_database=True``. After an uncertain result, check both RAC and the
     database before retrying; ``verify_delays`` controls read retries only.
 
+    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
+    requires test mode. ``auto`` permits selected unversioned updates on
+    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
+    No atomic conflict protection is available there. Creation is unchanged.
+
     CLI Example:
 
     .. code-block:: bash
 
         salt-call --local onec_infobase.ensure name=ERP cluster="$C" db_server=db.example.org db_name=erp db_credential=erp_db auth=cluster_admin create_database=False test=True
     """
+    _policy(write_policy, test)
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         args = locals().copy()
@@ -136,6 +144,7 @@ def update(
     test=True,
     expected_data_version=None,
     connection=None,
+    write_policy="strict",
 ):
     """Change selected properties without changing the database binding.
 
@@ -147,12 +156,18 @@ def update(
     Returns old and new values or ``{}`` if unchanged. Preview with
     ``test=True`` before restricting sessions or jobs.
 
+    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
+    requires test mode. ``auto`` permits selected unversioned updates on
+    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
+    No atomic conflict protection is available there.
+
     CLI Example:
 
     .. code-block:: bash
 
         salt-call --local onec_infobase.update name=ERP cluster="$C" descr='ERP training' auth=cluster_admin test=True
     """
+    _policy(write_policy, test)
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         args = locals().copy()

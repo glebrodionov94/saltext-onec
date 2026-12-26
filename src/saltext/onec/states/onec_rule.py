@@ -27,7 +27,8 @@ def managed(
     authorizes deletion, including rules added by others. ``test=True`` plans
     edits without writing. Cluster-wide activation is a separate operation.
 
-    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 or
+    Linux 8.3.27.1559 edits
     only when RAC rejects the version flag. Specify ``object_type`` as
     ``LicenseService`` or an empty string. Require exclusive administration:
     a second read is not an atomic guard. Never activates the changes.
@@ -81,7 +82,8 @@ def present(
     A conflicting action or priority for the same selector fails. ``test=True``
     previews the edit without writing. This state never activates rules.
 
-    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 or
+    Linux 8.3.27.1559 edits
     only when RAC rejects the version flag. Specify ``object_type`` as
     ``LicenseService`` or an empty string. Require exclusive administration:
     a second read is not an atomic guard. Never activates the changes.
@@ -133,7 +135,8 @@ def absent(
     removing a rule another operator may rely on. ``test=True`` checks the
     current list without writing.
 
-    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 or
+    Linux 8.3.27.1559 edits
     only when RAC rejects the version flag. Specify ``object_type`` as
     ``LicenseService`` or an empty string. Require exclusive administration:
     a second read is not an atomic guard. Never activates the changes.

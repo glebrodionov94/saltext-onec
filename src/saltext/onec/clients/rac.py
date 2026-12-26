@@ -23,7 +23,11 @@ class RacClient:
             if remaining <= 0:
                 raise SettingsError("DRAIN_TIMEOUT: idle check exceeded deadline")
             conn = replace(conn, timeout=min(remaining, conn.timeout))
-        return run(conn, "rac", [*args, conn.ras])
+        # A local version probe must use the bound binary, without a RAS endpoint.
+        argv = list(args)
+        if argv != ["--version"]:
+            argv.append(conn.ras)
+        return run(conn, "rac", argv)
 
     def entry(self, ref):
         return profile_entry(self._pillar, ref)

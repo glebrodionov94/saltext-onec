@@ -10,7 +10,9 @@ from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import VersionConflict
 from saltext.onec.utils.validation import _test, _text
+from saltext.onec.utils.validation import write_policy as _policy
 
+from . import updates
 from .common import (
     _cluster,
     _diff,
@@ -49,6 +51,10 @@ def _registrations(entries):
 
 def infobase_info(client, cluster, infobase, auth=None, *, allow_plain=False):
     """Get non-secret connection identity and blocking settings."""
+    return _detail(client, cluster, infobase, auth, allow_plain=allow_plain)
+
+
+def _detail(client, cluster, infobase, auth, *, allow_plain, private_plain=False):
     row = _one(
         client,
         [
@@ -63,6 +69,8 @@ def infobase_info(client, cluster, infobase, auth=None, *, allow_plain=False):
         allow_plain=allow_plain,
     )
     _check_scope([row], _cluster(cluster))
+    if private_plain and row["data-version"] is None:
+        return row  # Never project a plain write snapshot or publish the raw row.
     return _pick(
         [row],
         "infobase name dbms db-server db-name db-user db-schema sessions-deny scheduled-jobs-deny license-distribution descr data-version",
@@ -138,6 +146,16 @@ def _comparable(row):
     }
 
 
+def _plain_update(client, cluster, uid, auth, row, desired, test):
+    changes = _diff(row, desired)
+    if not changes:
+        return {}
+    flags = [_cluster(cluster), "--infobase=" + _id(uid), *client.auth(auth)]
+    return updates.plain_update(
+        client, "infobase", cluster, flags, [], row, changes, test
+    )
+
+
 def _registration_diff(row, desired, test):
     changes = _diff(row, desired)
     if changes and row.get("data-version") is None:
@@ -187,9 +205,10 @@ def infobase_present(
     license_distribution=None,
     verify_delays=None,
     dbms="PostgreSQL",
+    write_policy="strict",
 ):
     """Register an IB or create its database explicitly. Never repoint an existing IB."""
-    _test(test)
+    _policy(write_policy, test)
     _test(create_database)
     schedule = _verification_schedule(verify_delays)
     _text(name)
@@ -227,7 +246,14 @@ def infobase_present(
     flags = [_cluster(cluster), *client.auth(auth)]
 
     def read(uid, *, allow_plain=True):
-        row = infobase_info(client, cluster, uid, auth, allow_plain=allow_plain)
+        row = _detail(
+            client,
+            cluster,
+            uid,
+            auth,
+            allow_plain=allow_plain,
+            private_plain=write_policy == "auto",
+        )
         if _diff(_comparable(row), _comparable(fixed)):
             raise _Invalid("Refusing to repoint existing infobase")
         return row
@@ -237,6 +263,8 @@ def infobase_present(
     if entry:
         uid = entry["infobase"]
         row = read(uid)
+        if write_policy == "auto" and row["data-version"] is None:
+            return _plain_update(client, cluster, uid, auth, row, desired, test)
         changes = _registration_diff(row, desired, test)
         if changes and not test:
             args = [
@@ -502,8 +530,9 @@ def update(
     infobase=None,
     test=True,
     expected_data_version=None,
+    write_policy="strict",
 ):
-    _test(test)
+    _policy(write_policy, test)
     desired = _properties(
         scheduled_jobs_deny, sessions_deny, license_distribution, descr
     )
@@ -519,12 +548,25 @@ def update(
         raise _Invalid("RAC_IDENTITY_CONFLICT: different registration")
 
     def read(*, allow_plain=False):
-        row = infobase_info(client, cluster, uid, auth, allow_plain=allow_plain)
+        row = _detail(
+            client,
+            cluster,
+            uid,
+            auth,
+            allow_plain=allow_plain,
+            private_plain=write_policy == "auto",
+        )
         if row.get("name") != name:
             raise _Invalid("RAC_IDENTITY_CONFLICT: infobase was renamed")
         return row
 
     row = read(allow_plain=expected_data_version is None)
+    if (
+        write_policy == "auto"
+        and row["data-version"] is None
+        and expected_data_version is None
+    ):
+        return _plain_update(client, cluster, uid, auth, row, desired, test)
     changes = _registration_diff(row, desired, test)
     _version_guard(row, expected_data_version, changes)
     if changes and not test:

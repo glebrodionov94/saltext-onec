@@ -18,6 +18,7 @@ def managed(
     profile=None,
     expected_data_version=None,
     connection=None,
+    write_policy="strict",
 ):
     """Update selected settings of an existing working server.
 
@@ -25,6 +26,11 @@ def managed(
     ``expected_data_version`` can guard changes against a reviewed server
     version. Role changes are refused. ``test=True`` compares ``settings``
     with current properties without writing.
+
+    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
+    requires test mode. ``auto`` permits selected unversioned updates on
+    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
+    No atomic conflict protection is available there.
 
     .. code-block:: yaml
 

@@ -1,5 +1,6 @@
 """Synthetic old RAC replies exercise opt-in and fail-closed writes."""
 
+import sys
 from unittest.mock import Mock
 
 import pytest
@@ -17,6 +18,7 @@ A = "32345678-1234-1234-1234-123456789abc"
 B = "42345678-1234-1234-1234-123456789abc"
 D = "52345678-1234-1234-1234-123456789abc"
 BUILD = "8.5.1.1423"
+LINUX_BUILD = "8.3.27.1559"
 OLD = VersionFlagUnsupported("RAC_VERSION_REQUIRED: --get-data-version")
 SERVICE = "name : LicenseService\ndescr : Сервис лицензирования\n"
 FLAGS = ["--cluster=" + C, "--server=" + S, "--cluster-user=reader"]
@@ -90,13 +92,43 @@ def test_only_typed_refusal_allows_plain(fake, reply):
 
 
 @pytest.mark.parametrize(
-    "before,after", [("8.5.4.2072", BUILD), (BUILD, "8.3.24.1"), (BUILD, "")]
+    "before,after",
+    [
+        ("8.5.4.2072", BUILD),
+        (BUILD, "8.3.24.1"),
+        (BUILD, ""),
+        (BUILD, LINUX_BUILD),
+        (LINUX_BUILD, BUILD),
+        ("8.3.27.1560", "8.3.27.1560"),
+        ("8.5.1.1424", "8.5.1.1424"),
+    ],
 )
-def test_untested_pair_is_denied(fake, before, after):
+def test_untested_pair_is_denied(fake, before, after, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
     fake.run.side_effect = [OLD, before, after]
     with pytest.raises(SettingsError, match="RULE_BUILD"):
         api.remove(**OPT, **RULE)
+    assert [args[0] for args in calls(fake)] in (
+        ["rule", "--version"],
+        ["rule", "--version", "agent"],
+    )
     assert not writes(fake)
+
+
+@pytest.mark.parametrize("platform", ["win32", "darwin"])
+def test_83_requires_linux_rac(fake, monkeypatch, platform):
+    monkeypatch.setattr(sys, "platform", platform)
+    fake.run.side_effect = [OLD, LINUX_BUILD, LINUX_BUILD]
+    with pytest.raises(SettingsError, match="RULE_BUILD"):
+        api.remove(**OPT, **RULE)
+    assert not writes(fake)
+
+
+def test_83_requires_explicit_opt_in(fake):
+    fake.run.side_effect = [OLD]
+    with pytest.raises(VersionFlagUnsupported):
+        api.remove(C, S, **RULE, test=False)
+    assert calls(fake) == [["rule", "list", *FLAGS, "--get-data-version"]]
 
 
 @pytest.mark.parametrize(

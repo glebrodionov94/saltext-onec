@@ -8,6 +8,7 @@ from saltext.onec.utils.normalization import options as _options
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import write_policy as _policy
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_server"
@@ -83,6 +84,9 @@ def update(
     test=True,
     expected_data_version=None,
     connection=None,
+    write_policy="strict",
+    expected_agent_host=None,
+    expected_agent_port=None,
 ):
     """Update selected settings on an existing working server.
 
@@ -91,8 +95,17 @@ def update(
     ``expected_data_version`` from the server's ``data_version`` in
     ``onec_server.info``. Role changes are refused.
 
+    Supply ``expected_agent_host`` and integer ``expected_agent_port`` together
+    to check the UUID's endpoint on the initial read and each verification.
+    Host matching ignores case. These guards never change the endpoint.
+
     Returns old and new values or ``{}`` if unchanged. ``test=True`` previews
     the change without writing.
+
+    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
+    requires test mode. ``auto`` permits selected unversioned updates on
+    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
+    No atomic conflict protection is available there.
 
     CLI Example:
 
@@ -100,6 +113,7 @@ def update(
 
         salt-call --local onec_server.update cluster="$C" server="$S" settings='{"connections_limit":256}' auth=cluster_admin test=True
     """
+    _policy(write_policy, test)
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
@@ -111,6 +125,9 @@ def update(
                 auth,
                 test,
                 expected_data_version,
+                write_policy,
+                expected_agent_host=expected_agent_host,
+                expected_agent_port=expected_agent_port,
             )
         )
 

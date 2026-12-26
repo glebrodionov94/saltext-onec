@@ -8,6 +8,7 @@ from saltext.onec.utils.normalization import options as _options
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import write_policy as _policy
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_cluster"
@@ -80,6 +81,7 @@ def update(
     test=True,
     expected_data_version=None,
     connection=None,
+    write_policy="strict",
 ):
     """Update selected settings on an existing cluster by UUID.
 
@@ -91,12 +93,18 @@ def update(
     Returns old and new values or ``{}`` if unchanged. ``test=True`` previews
     the change without writing.
 
+    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
+    requires test mode. ``auto`` permits selected unversioned updates on
+    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
+    No atomic conflict protection is available there.
+
     CLI Example:
 
     .. code-block:: bash
 
         salt-call --local onec_cluster.update cluster="$C" settings='{"expiration_timeout":120}' agent_auth=agent_admin test=True
     """
+    _policy(write_policy, test)
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
@@ -107,6 +115,7 @@ def update(
                 agent_auth,
                 test,
                 expected_data_version,
+                write_policy,
             )
         )
 

@@ -5,8 +5,10 @@ import re
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import SettingsError as _Invalid
-from saltext.onec.utils.validation import _test, _text
+from saltext.onec.utils.validation import _text
+from saltext.onec.utils.validation import write_policy as _policy
 
+from . import updates
 from .common import (
     _cluster,
     _diff,
@@ -93,21 +95,47 @@ def _settings(mode, settings):
 
 
 def _manage(
-    client, mode, uid, flags, write_auth, settings, test, expected_data_version=None
+    client,
+    mode,
+    cluster,
+    uid,
+    flags,
+    write_auth,
+    settings,
+    test,
+    expected_data_version=None,
+    write_policy="strict",
+    expected_endpoint=None,
 ):
-    preview = _test(test)
+    _policy(write_policy, test)
+    preview = test
     desired = _settings(mode, settings)
 
-    def read():
-        return _one(
+    def read(*, allow_plain=False):
+        detail = _one(
             client,
             [mode, "info", *flags],
             mode,
             uid,
-            allow_plain=preview and expected_data_version is None,
+            allow_plain=allow_plain,
         )
+        if "cluster" in detail and _id(detail["cluster"]) != _id(cluster):
+            raise _Invalid("RAC_IDENTITY_CONFLICT: unexpected cluster")
+        if expected_endpoint is not None:
+            host, port = detail.get("agent-host"), detail.get("agent-port")
+            if (
+                not isinstance(host, str)
+                or not isinstance(port, str)
+                or not re.fullmatch("[0-9]{1,5}", port)
+                or (host.casefold(), int(port)) != expected_endpoint
+            ):
+                raise _Invalid("RAC_IDENTITY_CONFLICT: unexpected server endpoint")
+        return detail
 
-    row = read()
+    row = read(
+        allow_plain=(preview or write_policy == "auto")
+        and expected_data_version is None
+    )
     changes = _diff(row, desired)
     _version_guard(row, expected_data_version, changes)
     # On 8.5.4.2072 RAC silently ignores this field but commits other settings.
@@ -117,6 +145,10 @@ def _manage(
         )
     if mode == "server" and "using" in changes:
         raise _Invalid("ROLE_CHANGE: server promotion or demotion is not supported")
+    if changes and row["data-version"] is None and write_policy == "auto":
+        return updates.plain_update(
+            client, mode, cluster, flags, write_auth, row, changes, preview
+        )
     if preview and changes and row["data-version"] is None:
         return {**changes, "plan_only": True}
     if not preview and changes:
@@ -131,32 +163,62 @@ def _manage(
 
 
 def server_managed(
-    client, cluster, server, settings, auth=None, test=True, expected_data_version=None
+    client,
+    cluster,
+    server,
+    settings,
+    auth=None,
+    test=True,
+    expected_data_version=None,
+    write_policy="strict",
+    expected_agent_host=None,
+    expected_agent_port=None,
 ):
     """Change only named settings on an existing server using cluster credentials."""
+    expected_endpoint = None
+    if expected_agent_host is not None or expected_agent_port is not None:
+        if (
+            type(expected_agent_port) is not int
+            or not 1 <= expected_agent_port <= 65535
+        ):
+            raise _Invalid(
+                "Expected agent host and integer agent port (1-65535) together"
+            )
+        expected_endpoint = (_text(expected_agent_host).casefold(), expected_agent_port)
     return _manage(
         client,
         "server",
+        cluster,
         server,
         [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)],
         [],
         settings,
         test,
         expected_data_version,
+        write_policy,
+        expected_endpoint=expected_endpoint,
     )
 
 
 def cluster_managed(
-    client, cluster, settings, agent_auth=None, test=True, expected_data_version=None
+    client,
+    cluster,
+    settings,
+    agent_auth=None,
+    test=True,
+    expected_data_version=None,
+    write_policy="strict",
 ):
     """Change an existing cluster with an agent credential, not a cluster credential."""
     return _manage(
         client,
         "cluster",
         cluster,
+        cluster,
         [_cluster(cluster)],
         client.auth(agent_auth, "agent"),
         settings,
         test,
         expected_data_version,
+        write_policy,
     )

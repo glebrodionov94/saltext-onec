@@ -176,7 +176,7 @@ def test_worker_chain(choose, selection, monkeypatch):
         if args[:2] == ["server", "list"]:
             return f"server : {S}\nagent-host : single\nagent-port : 1540\n"
         assert args[:2] == ["server", "info"] and "--server=" + S in args
-        return f"server : {S}\nconnections-limit : 12\ndata-version : abc\n"
+        return f"server : {S}\nagent-host : single\nagent-port : 1540\nconnections-limit : 12\ndata-version : abc\n"
 
     monkeypatch.setattr(rac, "run", run)
     monkeypatch.setattr(

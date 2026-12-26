@@ -2,12 +2,23 @@
 
 from .targets import TargetError, resolve, worker
 from .transport import CommandError, SettingsError, bind
+from .validation import write_policy
 from .writer import state_call
 
 
 def apply(
     salt, opts, fn, params, *, scope="cluster", by_server=False, label_only=False
 ):
+    if "write_policy" in params:
+        try:
+            write_policy(params["write_policy"], opts.get("test", True))
+        except SettingsError as exc:
+            return {
+                "result": False,
+                "name": params["name"],
+                "changes": {},
+                "comment": str(exc),
+            }
     return state_call(
         opts,
         params["name"],
@@ -49,6 +60,9 @@ def _apply(salt, opts, fn, params, scope, by_server, label_only):
             args["server"] = worker(
                 salt, args["cluster"], server, host, port, args.get("auth"), profile
             )
+            if fn == "onec_server.update" and server is None:
+                args["expected_agent_host"] = host
+                args["expected_agent_port"] = port
             targets.append("server " + args["server"])
         changes = salt[fn](test=test, **args)
         if not isinstance(changes, dict):
@@ -76,6 +90,11 @@ def _apply(salt, opts, fn, params, scope, by_server, label_only):
             + changes["write_error"]
             + "; write not repeated"
         )
+    if "write_policy" in params and changes.get("unversioned") is True:
+        ret["changes"] = {
+            key: value for key, value in changes.items() if key != "unversioned"
+        }
+        ret["comment"] += " (unversioned; exclusive administration required)"
     if test and changes.get("plan_only") is True:
         ret["changes"] = {
             key: value for key, value in changes.items() if key != "plan_only"

@@ -24,6 +24,7 @@ def present(
     dbms="PostgreSQL",
     verify_delays=None,
     connection=None,
+    write_policy="strict",
 ):
     """Register an infobase or reconcile its explicit properties without repointing it.
 
@@ -32,6 +33,11 @@ def present(
     default; ``MSSQLServer`` requires a SQL login. Back up the target: even
     with ``create_database: false``, registration can modify its contents.
     ``test=True`` previews RAC changes without registering or creating a database.
+
+    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
+    requires test mode. ``auto`` permits selected unversioned updates on
+    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
+    No atomic conflict protection is available there. Creation is unchanged.
 
     .. code-block:: yaml
 
@@ -60,6 +66,7 @@ def managed(
     profile=None,
     expected_data_version=None,
     connection=None,
+    write_policy="strict",
 ):
     """Update selected properties of an existing infobase registration.
 
@@ -67,6 +74,11 @@ def managed(
     or ``license_distribution``. Pin ``infobase`` to its UUID and optionally
     supply ``expected_data_version`` from its info. Denying sessions can block
     users. ``test=True`` previews changes without updating the registration.
+
+    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
+    requires test mode. ``auto`` permits selected unversioned updates on
+    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
+    No atomic conflict protection is available there.
 
     .. code-block:: yaml
 

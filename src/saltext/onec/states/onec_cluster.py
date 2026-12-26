@@ -15,6 +15,7 @@ def managed(
     profile=None,
     expected_data_version=None,
     connection=None,
+    write_policy="strict",
 ):
     """Update only the specified properties of an existing cluster.
 
@@ -22,6 +23,11 @@ def managed(
     one cluster. ``agent_auth`` references agent credentials in Pillar.
     ``expected_data_version`` can guard a change; changes to ``lifetime_limit``
     are refused. ``test=True`` previews differences without writing.
+
+    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
+    requires test mode. ``auto`` permits selected unversioned updates on
+    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
+    No atomic conflict protection is available there.
 
     .. code-block:: yaml
 

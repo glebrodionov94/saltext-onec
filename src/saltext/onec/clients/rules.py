@@ -1,6 +1,7 @@
 """Internal RAC rules operations; client is bound by the caller."""
 
 import re
+import sys
 
 from saltext.onec.utils.parser import _blocks
 from saltext.onec.utils.parser import canonical_id as _id
@@ -192,13 +193,14 @@ def start_edit(client, cluster, server, auth, allow_unversioned):
     try:
         data, version = _fetch_rules(client, flags)
     except VersionFlagUnsupported:
-        build = "8.5.1.1423"
-        if (
-            client.run(["--version"]).strip() != build
-            or client.run(["agent", "version"]).strip() != build
-        ):
+        build = client.run(["--version"]).strip()
+        supported = build == "8.5.1.1423" or (
+            sys.platform == "linux" and build == "8.3.27.1559"
+        )
+        if not supported or client.run(["agent", "version"]).strip() != build:
             raise _Invalid(
-                "RULE_BUILD: unversioned edits require matching RAC and agent 8.5.1.1423"
+                "RULE_BUILD: unversioned edits require matching RAC and agent "
+                "8.5.1.1423 or 8.3.27.1559 (Linux RAC only)"
             ) from None
         data, version = _plain_list(client, flags), None
     return flags, data, version

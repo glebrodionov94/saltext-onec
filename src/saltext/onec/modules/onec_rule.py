@@ -188,7 +188,8 @@ def reconcile(
     Warning: ``prune=True`` permits irreversible deletion of unlisted rules.
     Edits are not atomic. Re-read the list after an error before retrying.
 
-    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 or
+    Linux 8.3.27.1559 edits
     only when RAC rejects the version flag. Specify ``object_type`` as
     ``LicenseService`` or an empty string. Require exclusive administration:
     a second read is not an atomic guard. Never activates the changes.
@@ -269,7 +270,8 @@ def ensure(
     the ordered changes and operations or ``{}``. ``test=True`` only plans;
     activation is separate.
 
-    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 or
+    Linux 8.3.27.1559 edits
     only when RAC rejects the version flag. Specify ``object_type`` as
     ``LicenseService`` or an empty string. Require exclusive administration:
     a second read is not an atomic guard. Never activates the changes.
@@ -337,7 +339,8 @@ def remove(
     Warning: Removal is irreversible. Rules have no owner marker. Verify the
     match with ``test=True`` before deleting it.
 
-    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 or
+    Linux 8.3.27.1559 edits
     only when RAC rejects the version flag. Specify ``object_type`` as
     ``LicenseService`` or an empty string. Require exclusive administration:
     a second read is not an atomic guard. Never activates the changes.
