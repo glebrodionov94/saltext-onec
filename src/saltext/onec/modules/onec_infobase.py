@@ -18,13 +18,35 @@ def _client(profile):
 
 
 def list_(cluster, auth=None, profile=None, connection=None):
-    """List registered infobases without disclosing connection secrets."""
+    """List infobases registered in a cluster.
+
+    Pass a ``cluster`` UUID and a cluster Pillar reference in ``auth``. Returns
+    a list of infobase UUIDs and names without database credentials.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_infobase.list cluster="$C" auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     return _public(_ib.infobases(_client(profile), cluster, auth))
 
 
 def info(cluster, infobase=None, name=None, auth=None, profile=None, connection=None):
-    """Look up one IB by UUID or exact name."""
+    """Read an infobase registration by UUID or exact name.
+
+    Within ``cluster``, supply ``infobase`` (UUID), ``name`` or both. If both
+    are given they must match. ``auth`` names a cluster credential in Pillar.
+    Returns database identity, registration settings and ``data_version``, not
+    the password.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_infobase.info cluster="$C" name=ERP auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     client = _client(profile)
     if infobase is None:
@@ -39,7 +61,19 @@ def info(cluster, infobase=None, name=None, auth=None, profile=None, connection=
 
 
 def exists(name, cluster, auth=None, profile=None, connection=None):
-    """False only for a successful inventory without this registration."""
+    """Check whether an infobase is registered under an exact name.
+
+    Pass a ``cluster`` UUID and a cluster Pillar reference in ``auth``. Returns
+    ``True`` for a match and ``False`` only after a successful inventory with no
+    match. Ambiguous names and read failures raise errors. This does not check
+    the physical database.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_infobase.exists name=ERP cluster="$C" auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     return _ib.lookup(_client(profile), cluster, name, auth) is not None
 
@@ -63,7 +97,24 @@ def ensure(
     verify_delays=None,
     connection=None,
 ):
-    """Plan or ensure a PostgreSQL or MSSQLServer registration. No implicit database creation."""
+    """Register an infobase or reconcile its requested properties.
+
+    Supply the ``cluster`` UUID, registration ``name``, ``db_server`` and
+    ``db_name``. Use separate Pillar references for cluster ``auth`` and
+    ``db_credential``. The latter is required for ``dbms=MSSQLServer``; the
+    default DBMS is PostgreSQL. Existing registrations cannot be repointed.
+
+    Returns creation details, property changes or ``{}`` if unchanged.
+    ``test=True`` only plans. Database creation requires
+    ``create_database=True``. After an uncertain result, check both RAC and the
+    database before retrying; ``verify_delays`` controls read retries only.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_infobase.ensure name=ERP cluster="$C" db_server=db.example.org db_name=erp db_credential=erp_db auth=cluster_admin create_database=False test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         args = locals().copy()
@@ -86,7 +137,22 @@ def update(
     expected_data_version=None,
     connection=None,
 ):
-    """Change only existing IB settings, without changing its database binding."""
+    """Change selected properties without changing the database binding.
+
+    Specify the exact ``name`` in ``cluster`` and at least one of
+    ``scheduled_jobs_deny``, ``sessions_deny``, ``license_distribution`` or
+    ``descr``. ``auth`` names a cluster credential in Pillar. Optionally pin the
+    ``infobase`` UUID and ``expected_data_version`` from ``onec_infobase.info``.
+
+    Returns old and new values or ``{}`` if unchanged. Preview with
+    ``test=True`` before restricting sessions or jobs.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_infobase.update name=ERP cluster="$C" descr='ERP training' auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         args = locals().copy()
@@ -98,7 +164,22 @@ def update(
 def unregister(
     name, cluster, infobase, auth=None, profile=None, test=True, connection=None
 ):
-    """Unregister exactly one IB without dropping its physical database."""
+    """Remove an idle infobase registration without dropping its database.
+
+    Pass the ``cluster`` UUID, exact ``name`` and matching ``infobase`` UUID.
+    ``auth`` names a cluster administrator in Pillar. Returns the UUID under
+    ``unregistered`` or ``{}`` if absent.
+
+    Warning: Removing the registration is irreversible. Prevent new connections
+    during maintenance. ``test=True`` checks activity without writing. No
+    sessions are terminated and the database is neither cleared nor dropped.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_infobase.unregister name=ERP cluster="$C" infobase="$IB" auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(

@@ -21,7 +21,19 @@ def _client(profile):
 
 
 def list_(cluster, server, auth=None, profile=None, connection=None):
-    """Read ordered assignment rules."""
+    """List assignment rules in RAC order, starting at position zero.
+
+    Pass the ``cluster`` and ``server`` UUIDs and a cluster Pillar reference in
+    ``auth``. Returns rule mappings with UUIDs, selectors, actions and
+    priorities. Legacy lists may omit activation status and do not authorize
+    writes.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_rule.list cluster="$C" server="$S" auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     return _public(_rules.rules(_client(profile), cluster, server, auth))
 
@@ -103,7 +115,18 @@ def _single(
 
 
 def info(cluster, server, rule, auth=None, profile=None, connection=None):
-    """Read one rule by UUID within the selected worker."""
+    """Find one assignment rule in a working server's inventory.
+
+    Supply the ``cluster``, ``server`` and ``rule`` UUIDs. ``auth`` names a
+    cluster credential in Pillar. Returns the matching rule mapping or raises if
+    the rule is not on that server.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_rule.info cluster="$C" server="$S" rule="$RULE" auth=cluster_reader
+    """
     return _public(
         _rules.info(
             _client(_bind(__opts__, profile, connection)), cluster, server, rule, auth
@@ -112,7 +135,18 @@ def info(cluster, server, rule, auth=None, profile=None, connection=None):
 
 
 def pending(cluster, server, auth=None, profile=None, connection=None):
-    """Visible inactive rules, not a complete log of pending cluster changes."""
+    """List visible inactive rules on one working server.
+
+    Supply the ``cluster`` and ``server`` UUIDs and a cluster Pillar reference
+    in ``auth``. Returns rows with ``active=no`` from a versioned inventory. An
+    empty list cannot rule out deletions or pending changes on other servers.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_rule.pending cluster="$C" server="$S" auth=cluster_reader
+    """
     return _public(
         _rules.pending(
             _client(_bind(__opts__, profile, connection)), cluster, server, auth
@@ -130,7 +164,22 @@ def reconcile(
     test=True,
     connection=None,
 ):
-    """Plan an ordered set; deletion requires prune=True."""
+    """Reconcile the complete ordered rule list for one working server.
+
+    Pass the ``cluster`` and ``server`` UUIDs, a list of rule mappings in
+    ``rules`` and a cluster Pillar reference in ``auth``. Returns ``old``,
+    ``new`` and ``operations`` or ``{}`` if unchanged. ``test=True`` previews
+    the edits. Activation is separate.
+
+    Warning: ``prune=True`` permits irreversible deletion of unlisted rules.
+    Edits are not atomic. Re-read the list after an error before retrying.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_rule.reconcile cluster="$C" server="$S" rules='[{"rule_type":"auto","object_variant":"connection"}]' prune=False auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         if not isinstance(rules, list):
@@ -150,7 +199,22 @@ def reconcile(
 
 
 def apply(cluster, confirm, mode="partial", auth=None, profile=None, connection=None):
-    """Activate all pending changes in this cluster, not just one server."""
+    """Submit pending rule changes for the entire cluster.
+
+    Warning: This operation is irreversible and has no dry run. Review pending
+    changes on every server, including those made by other administrators. Even
+    ``mode=partial`` is cluster-wide. Do not retry automatically.
+
+    Set ``confirm`` independently to the canonical ``cluster`` UUID. ``auth``
+    names a cluster administrator in Pillar. Returns the requested mode
+    (``partial`` or ``full``) under ``submitted``, not proof of activation.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_rule.apply cluster="${C:?}" confirm="${CONFIRM:?}" mode=partial auth=cluster_admin profile=lab
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
         return _rules.apply_rules(_client(profile), cluster, confirm, mode, auth)
@@ -172,7 +236,23 @@ def ensure(
     test=True,
     connection=None,
 ):
-    """Insert or move one exact rule, preserving other rules and their order."""
+    """Insert or move one assignment rule, preserving the order of other rules.
+
+    For the selected cluster and server UUIDs, set ``rule_type`` to ``always``,
+    ``auto`` or ``never``. Use ``object_type`` or ``object_variant``, not both.
+    Omit the zero-based ``position`` to keep a match in place or append a new
+    rule. ``auth`` names a cluster credential in Pillar.
+
+    Conflicting actions or priorities for the same selector are refused. Returns
+    the ordered changes and operations or ``{}``. ``test=True`` only plans;
+    activation is separate.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_rule.ensure cluster="$C" server="$S" rule_type=always object_type=LicenseService position=0 auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         client = _client(profile)
@@ -210,7 +290,22 @@ def remove(
     test=True,
     connection=None,
 ):
-    """Remove only an exact unambiguous rule, without applying cluster changes."""
+    """Remove one exact assignment rule without activating cluster changes.
+
+    For the selected cluster and server UUIDs, match ``rule_type``, an explicit
+    ``object_type`` or ``object_variant`` selector, filters and ``priority``.
+    ``auth`` names a cluster credential in Pillar. Duplicate matches are
+    rejected. Returns the ordered changes and operations or ``{}`` if absent.
+
+    Warning: Removal is irreversible. Rules have no owner marker. Verify the
+    match with ``test=True`` before deleting it.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_rule.remove cluster="$C" server="$S" rule_type=always object_type=LicenseService auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         client = _client(profile)

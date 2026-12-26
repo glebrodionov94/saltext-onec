@@ -19,12 +19,35 @@ def _run(tool, args, profile=None):
 
 
 def versions():
-    """List installed platform directories without running discovered binaries."""
+    """
+    List local 1C installations in standard Linux or Windows directories.
+
+    Return a list of dictionaries with ``version``, ``bin_dir`` and ``tools``,
+    newest first. This scan neither selects a build nor runs any binaries.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec.versions
+    """
     return _discovery.scan(_discovery.roots(), windows=os.name == "nt")
 
 
 def tools(profile=None, connection=None):
-    """Report present and missing tools in an explicitly configured profile."""
+    """
+    Check which tools are present in the selected local installation.
+
+    Use a named ``profile`` or a ``connection`` mapping, not both. Return a
+    mapping of tool names to file paths, with ``None`` for missing files.
+    This check does not run the tools.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec.tools profile=primary
+    """
     profile = _bind(__opts__, profile, connection)
     cfg = _connection(__opts__, profile)
     return {
@@ -34,7 +57,19 @@ def tools(profile=None, connection=None):
 
 
 def version(tool="rac", profile=None, connection=None):
-    """Probe a configured tool's local version; not the remote server's version."""
+    """
+    Return the four-part version string of a local 1C tool.
+
+    Set ``tool`` to ``rac`` (default), ``ras`` or ``ibcmd``. Select a trusted
+    installation with ``profile`` or ``connection``, not both. This runs
+    ``--version`` locally and does not check the remote server.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec.version tool=rac profile=primary
+    """
     profile = _bind(__opts__, profile, connection)
     if tool not in ("rac", "ras", "ibcmd"):
         raise _Invalid("Expected rac, ras or ibcmd")
@@ -45,7 +80,20 @@ def version(tool="rac", profile=None, connection=None):
 
 
 def capabilities(mode=None, profile=None, connection=None):
-    """List modes or subcommands and advertised options for the configured local RAC."""
+    """
+    Read the commands and options advertised by the local RAC binary.
+
+    Return the RAC version and available modes. Set ``mode`` to a listed mode
+    to get its commands and their options instead of the mode list. Select a
+    trusted installation with ``profile`` or ``connection``. Local help does
+    not establish remote compatibility or permissions.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec.capabilities mode=cluster profile=primary
+    """
     profile = _bind(__opts__, profile, connection)
     build = version(tool="rac", profile=profile)
     modes = _capabilities.modes(_run("rac", ["help"], profile=profile))

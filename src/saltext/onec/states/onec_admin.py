@@ -19,10 +19,40 @@ def present(
     profile=None,
     connection=None,
 ):
-    """Create an administrator in one explicit scope."""
+    """Ensure the named administrator exists without rotating its password.
+
+    Set ``scope`` to ``cluster`` or to ``agent`` without a cluster UUID.
+    For password access, ``credential`` names a Pillar entry whose user must
+    match ``name``; ``auth`` identifies the existing writer. Reserve ``bootstrap``
+    for the first administrator. Cluster read-only requests are refused.
+    ``test=True`` checks the list without granting access.
+
+    .. code-block:: yaml
+
+        LabOperator:
+          onec_admin.present:
+            - scope: cluster
+            - cluster: 12345678-1234-4234-8234-123456789abc
+            - auth: lab_cluster_admin
+            - credential: lab_operator
+    """
     return _apply(__salt__, __opts__, "onec_admin.ensure", locals(), scope="admin")
 
 
 def absent(name, scope=None, cluster=None, auth=None, profile=None, connection=None):
-    """Ensure absence of the specified administrator."""
+    """Remove the named administrator from one explicit scope.
+
+    Use ``scope: cluster`` or ``scope: agent`` without a cluster UUID.
+    Set ``auth`` to the Pillar reference for another writable administrator.
+    Removal revokes access; the caller and last writer are protected.
+    ``test=True`` checks the administrator list without removing anyone.
+
+    .. code-block:: yaml
+
+        RetiredLabOperator:
+          onec_admin.absent:
+            - scope: cluster
+            - cluster: 12345678-1234-4234-8234-123456789abc
+            - auth: lab_cluster_admin
+    """
     return _apply(__salt__, __opts__, "onec_admin.remove", locals(), scope="admin")

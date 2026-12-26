@@ -12,6 +12,7 @@ from pathlib import Path
 from saltext.onec.clients.rac import RacClient
 from saltext.onec.modules import onec_cluster, onec_counter, onec_profile, onec_server
 from saltext.onec.modules import onec_service_setting as svc
+from saltext.onec.utils.parser import rows as parse_rows
 from saltext.onec.utils.transport import SettingsError, VersionConflict
 
 if not __debug__ or os.getuid() == 0 or os.getenv("ONEC_DISPOSABLE") != "yes":
@@ -407,6 +408,72 @@ with tempfile.TemporaryDirectory(dir="/tmp") as td:
         print(
             "Explicit cluster activation: plan, native stale refusal, active=yes, clean repeat"
         )
+
+        # Diagnostic only on the fresh private agent. Never retry server apply.
+        if os.getenv("ONEC_PROBE_SERVER_APPLY") == "yes":
+            target_ids = set()
+            for name in ("ERP", "Peer"):
+                inserted = svc.ensure(
+                    "server",
+                    C,
+                    18,
+                    name,
+                    {"max_service_data_size": 1073741824},
+                    server=S,
+                    test=False,
+                )
+                target_ids.add(inserted["created"])
+            before = svc.snapshot("server", C, S)
+            control = svc.snapshot("cluster", C)["settings"]
+            pending = before["settings"]
+            assert len(pending) == len(target_ids) == 2
+            assert {row["setting"] for row in pending} == target_ids
+            assert all(row["active"] == "no" for row in pending)
+            assert before["data_version"]
+            flags = ["--cluster=" + C, "--server=" + S]
+            client.run(
+                [
+                    "service-setting-server",
+                    "apply",
+                    *flags,
+                    "--data-version=" + before["data_version"],
+                ]
+            )
+            started = time.monotonic()
+            for seconds in (0, 3, 10, 30):
+                time.sleep(max(0, started + seconds - time.monotonic()))
+                observed = svc.snapshot("server", C, S)
+                current = observed["settings"]
+                assert len(current) == 2
+                assert [{**row, "active": "no"} for row in current] == pending
+                assert svc.snapshot("cluster", C)["settings"] == control
+                for row in current:
+                    response = client.run(
+                        [
+                            "service-setting-server",
+                            "info",
+                            *flags,
+                            "--setting=" + row["setting"],
+                        ]
+                    )
+                    raw, _ = parse_rows(response, "setting")
+                    (detail,) = raw
+                    assert (
+                        detail["setting"] == row["setting"]
+                        and detail["active"] == row["active"]
+                    )
+                print(
+                    "Diagnostic only: server apply rc=0; list/info",
+                    seconds,
+                    "s, version changed:",
+                    observed["data_version"] != before["data_version"],
+                    "active:",
+                    [row["active"] for row in current],
+                    "cluster stable",
+                    flush=True,
+                )
+            if any(row["active"] != "yes" for row in current):
+                raise RuntimeError("Server activation not confirmed; no second apply")
 
     finally:
         for p in (ras, agent):

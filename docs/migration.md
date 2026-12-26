@@ -1,10 +1,10 @@
-# Переход с 1.x на 2.x
+# Переход на ресурсный API перед выпуском 1.0.0
 
 Старые имена удалены без переадресации. Сначала переведите вызовы CLI, SLS, requisites и обращения через `__salt__` на ресурсные модули. Не управляйте одной целью сразу из двух состояний. Удаление прежнего API Salt не отключает чтение старых форматов RAC.
 
 ## Execution
 
-| 1.x | 2.x |
+| Ранние сборки | 1.0.0rc1 |
 |---|---|
 | `onec.clusters` | `onec_cluster.list` |
 | `onec.rename_cluster`, `onec_rac.cluster_managed` | `onec_cluster.update` |
@@ -18,7 +18,7 @@
 
 ## States
 
-| 1.x | 2.x |
+| Ранние сборки | 1.0.0rc1 |
 |---|---|
 | `onec.cluster_named`, `onec_rac.cluster_managed` | `onec_cluster.managed` |
 | `onec_rac.server_managed` | `onec_server.managed` |
@@ -34,6 +34,8 @@
 * Для занятого пути выгрузки обрабатывайте `SettingsError` с `IBCMD_EXISTS` вместо `FileExistsError`. Для внутренних импортов `capabilities`, `discovery`, `parser`, `targets`, `transport` используйте `saltext.onec.utils`, а не корень `saltext.onec`. Это не публичный API Salt.
 
 ## Обновление и возврат пакета
+
+Старый тег `v1.0.0` обозначает предварительную сборку, но её wheel имеет номер `1.0.0`. Для pip версия `1.0.0rc1` ниже `1.0.0` и `1.0.1rc6`. Для проверки кандидата используйте точный путь к wheel в отдельном окружении, а не автоматический выбор последней версии.
 
 Проверьте, нет ли дублирующих файлов в `_modules`, `_states` и кэше синхронизации. Используйте новый процесс Salt: в `sys.list_functions 'onec*'` и `sys.list_state_functions 'onec*'` не должно быть `onec_rac.*`. В `onec` остались только `versions`, `tools`, `version`, `capabilities` в execution.
 

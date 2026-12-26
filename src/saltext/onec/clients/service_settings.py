@@ -6,7 +6,11 @@ from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _test, _text
 
 from .common import _cluster, _diff, _options, _snapshot, _version, _version_guard
-from .inventory import _legacy_server_settings, _legacy_server_supported
+from .inventory import (
+    _check_setting_scope,
+    _legacy_server_settings,
+    _legacy_server_supported,
+)
 
 _COUNTS = {
     "number-of-days-for-request-statistics-accumulation",
@@ -66,6 +70,7 @@ class Settings:
         )
         result = {}
         for row in data:
+            _check_setting_scope(row, self.flags)
             service = _text(row.get("service"))
             ib = _text(row.get("infobase-name"), empty=True)
             if (
@@ -100,6 +105,47 @@ class Settings:
                 ],
             }
         )
+
+    def _submit(self, cmd, result):
+        """Send a single command. Only uncertain failures permit reconciliation."""
+        try:
+            return self.client.run(cmd)
+        except CommandError as error:
+            code = str(error).partition(":")[0]
+            if code in {
+                "RAC_AUTH",
+                "RAC_AUTH_AGENT",
+                "RAC_AUTH_CLUSTER",
+                "RAC_ACCESS_DENIED",
+                "RAC_CONFLICT",
+                "RAC_LICENSE_REQUIRED",
+                "RAC_NOT_FOUND",
+                "RAC_UNSUPPORTED",
+                "RAC_VERSION_REQUIRED",
+                "RAC_VERSION_CONFLICT",
+                "RAC_SERVICE_CONNECTION",
+            }:
+                raise CommandError(
+                    f"{code}: RAC rejected the service operation"
+                ) from None
+            if code not in {
+                "RAC_TIMEOUT",
+                "RAC_SIGNAL",
+                "RAC_IO",
+                "RAC_FAILED",
+                "RAS_UNAVAILABLE",
+                "RAC_OUTPUT_LIMIT",
+                "RAC_DECODE",
+                "RAC_STDERR",
+            } or (
+                cmd[1] == "insert"
+                and code in {"RAC_STDERR", "RAC_DECODE", "RAC_OUTPUT_LIMIT"}
+            ):
+                raise CommandError(
+                    "SERVICE_UNCONFIRMED: inspect settings before retry"
+                ) from None
+            result["reconciled_after_error"] = True
+            return None
 
     def change(
         self, action, service, infobase_name, settings, expected, test, confirm=None
@@ -157,14 +203,8 @@ class Settings:
             *_options(desired),
             _version(version),
         ]
-        ack = None
-        try:
-            output = self.client.run(cmd)
-        except CommandError:
-            changes["reconciled_after_error"] = True
-        else:
-            if not old:
-                ack = created_id(output, "setting")
+        output = self._submit(cmd, changes)
+        ack = created_id(output, "setting") if not old and output is not None else None
         after, _ = self._read()
         actual = after.pop(key, None)
         if operation == "remove":
@@ -237,10 +277,7 @@ class Settings:
         result = {"activated": sorted(pending)}
         if test:
             return result
-        try:
-            self.client.run([self.mode, "apply", *self.flags, _version(v)])
-        except CommandError:
-            result["reconciled_after_error"] = True
+        self._submit([self.mode, "apply", *self.flags, _version(v)], result)
         after, _ = self._read()
         if after != {key: {**row, "active": "yes"} for key, row in before.items()}:
             raise CommandError(

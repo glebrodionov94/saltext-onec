@@ -37,13 +37,35 @@ def _read(client, auth):
 
 
 def info(auth=None, profile=None, connection=None):
-    """Read remote agent endpoint and authentication limits."""
+    """Read the remote agent endpoint and authentication limits.
+
+    Select a trusted RAS with ``profile`` or ``connection``, not both. ``auth``
+    names an agent credential in Pillar. Returns a mapping with the host, port
+    and available lockout settings.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_agent.info profile=primary auth=agent_reader
+    """
     profile = _bind(__opts__, profile, connection)
     return _public(_read(_client(profile), auth))
 
 
 def version(auth=None, profile=None, connection=None):
-    """Read the remote agent version, not local RAC version."""
+    """Return the remote agent version as a string, not the local RAC version.
+
+    Use ``profile`` or ``connection`` to select a trusted RAS and ``auth`` to
+    reference an agent credential in Pillar. Unexpected version output raises an
+    error.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_agent.version profile=primary auth=agent_reader
+    """
     profile = _bind(__opts__, profile, connection)
     client = _client(profile)
     value = client.run(["agent", "version", *client.auth(auth, "agent")]).strip()
@@ -53,7 +75,22 @@ def version(auth=None, profile=None, connection=None):
 
 
 def update(settings, auth=None, profile=None, test=True, connection=None):
-    """Reconcile explicit positive integer authentication limits."""
+    """Change only the specified agent authentication limits.
+
+    In ``settings``, supply positive integers for
+    ``agent_user_auth_lock_duration`` or
+    ``max_unsuccessful_agent_user_auth_attempts_count`` or both. ``auth`` names
+    an agent administrator in Pillar.
+
+    Returns old and new values by setting, or ``{}`` if unchanged. Review the
+    lockout policy with ``test=True`` before allowing a write.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_agent.update settings='{"max_unsuccessful_agent_user_auth_attempts_count":5}' auth=agent_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         _test(test)

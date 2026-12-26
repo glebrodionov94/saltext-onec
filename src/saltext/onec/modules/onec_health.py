@@ -61,7 +61,20 @@ def check(
     require_same_version=False,
     connection=None,
 ):
-    """Report reachable RAC, RAS and at least one active central server, failing closed."""
+    """Check RAC, the agent via RAS and an active central server.
+
+    Omit the cluster UUID only for a single cluster. ``auth`` and ``agent_auth``
+    name cluster and agent credentials in Pillar. Set
+    ``require_same_version=True`` to require identical RAC and agent versions.
+    Return ``healthy``, the check stage and available diagnostics. Failure sets
+    the Salt return code to 1. This does not test licensing or infobase login.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_health.check cluster=11111111-1111-4111-8111-111111111111 agent_auth=agent_root require_same_version=True auth=cluster_root
+    """
     result = {"healthy": False, "stage": "local"}
     try:
         profile = _bind(__opts__, profile, connection)
@@ -117,5 +130,15 @@ def check(
 
 
 def writer_status():
-    """Probe current local lock contention. This is not a reservation or RAS query."""
+    """Probe the local writer lock without creating a lock file.
+
+    Return ``scope: cachedir`` and a ``busy`` flag. The probe may briefly take a
+    free lock. It neither reserves the next write nor checks RAS or other minions.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_health.writer_status
+    """
     return _status(__opts__)

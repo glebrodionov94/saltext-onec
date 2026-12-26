@@ -129,6 +129,36 @@ with tempfile.TemporaryDirectory(dir="/tmp") as td:
                 test=False,
             )
             assert int(mod.info(**ref)[key]) == old
+        # Test the native CLI separately from the safe Salt guard in this lab only.
+        if os.getenv("ONEC_PROBE_LIFETIME") == "yes":
+            for rename in (False, True):
+                row = onec_cluster.info(C)
+                wanted = int(row["lifetime_limit"]) + 60
+                args = [
+                    "cluster",
+                    "update",
+                    "--cluster=" + C,
+                    "--data-version=" + row["data_version"],
+                    "--lifetime-limit=" + str(wanted),
+                ]
+                if rename:
+                    args.append("--name=LifetimeProbe")
+                RacClient(opts, {}).run(args)
+                result = onec_cluster.info(C)
+                assert result["cluster"] == C
+                assert result["name"] == ("LifetimeProbe" if rename else row["name"])
+                assert int(result["lifetime_limit"]) in (
+                    int(row["lifetime_limit"]),
+                    wanted,
+                )
+                print(
+                    "Diagnostic only: lifetime update rc=0, renamed:",
+                    rename,
+                    "value persisted:",
+                    int(result["lifetime_limit"]) == wanted,
+                    flush=True,
+                )
+
     finally:
         for p in (ras, agent):
             p.terminate()

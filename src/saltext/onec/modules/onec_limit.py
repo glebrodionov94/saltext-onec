@@ -12,7 +12,18 @@ __pillar__ = {}
 
 
 def list_(cluster, auth=None, profile=None, connection=None):
-    """List limit settings without descriptions, filters or error messages."""
+    """List resource limits for a cluster UUID.
+
+    Return limit names, counter bindings, actions and metric thresholds.
+    Descriptions and error messages are omitted. ``auth`` names a cluster
+    credential in Pillar.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_limit.list cluster=11111111-1111-4111-8111-111111111111 auth=cluster_root
+    """
     profile = _bind(__opts__, profile, connection)
     return _api.inventory(
         _Client(__opts__, __pillar__, profile), "limit", cluster, auth
@@ -22,7 +33,20 @@ def list_(cluster, auth=None, profile=None, connection=None):
 def update(
     name, cluster, settings, auth=None, profile=None, test=True, connection=None
 ):
-    """Update a named limit; defaults to plan only."""
+    """Adjust thresholds on an existing observation-only limit.
+
+    Pass non-negative integers in ``settings`` for the exact limit ``name``.
+    Omitted thresholds are preserved. Only ``action: none`` is supported; the
+    counter cannot be changed. ``auth`` names a Pillar credential. Return the
+    updated name and field names, or ``{}`` if unchanged. ``test=True`` only plans
+    the update.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_limit.update cluster=11111111-1111-4111-8111-111111111111 name=observe settings='{duration: 120}' auth=cluster_root test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api.reconcile(
@@ -39,7 +63,20 @@ def update(
 def ensure(
     name, cluster, settings, auth=None, profile=None, test=True, connection=None
 ):
-    """Ensure a named limit; defaults to plan only."""
+    """Create or update an observation-only resource limit.
+
+    For creation, supply an existing ``counter``, ``action: none`` and a positive
+    threshold in ``settings``. The counter must analyze each metric with a nonzero
+    threshold. This limit does not interrupt work. ``auth`` names a Pillar
+    credential. Return the created or updated name and field names, or ``{}`` if
+    unchanged. ``test=True`` only plans the change.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_limit.ensure cluster=11111111-1111-4111-8111-111111111111 name=observe settings='{counter: monitor, action: none, duration: 120}' auth=cluster_root test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api.reconcile(
@@ -55,7 +92,19 @@ def ensure(
 
 
 def remove(name, cluster, confirm, auth=None, profile=None, test=True, connection=None):
-    """Remove a named limit; defaults to plan only."""
+    """Remove an observation-only resource limit.
+
+    Warning: deletion stops monitoring this threshold. Repeat the exact ``name``
+    in ``confirm``. Limits with actions other than ``none`` are protected.
+    ``auth`` names a Pillar credential. Return the removed name or ``{}`` if
+    already absent. ``test=True`` only plans removal.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_limit.remove cluster=11111111-1111-4111-8111-111111111111 name=observe confirm=observe auth=cluster_root test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api.remove(

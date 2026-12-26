@@ -146,7 +146,17 @@ def main():
                 expected - actual,
                 actual - expected,
             )
-            print("Salt registered", group, len(actual), flush=True)
+            docs = call("sys.doc" if group == "modules" else "sys.state_doc", "onec*")
+            assert {k for k in docs if "." in k} == expected
+            # Salt strips the reStructuredText directives from sys.*doc output.
+            for key in expected:
+                marker = f"salt-call --local {key}" if group == "modules" else f"{key}:"
+                assert marker in docs[key], key
+            if group == "modules":
+                spec = call("sys.argspec", "onec*")
+                assert set(spec) == expected
+                assert spec["onec_cluster.list"]["args"] == ["profile", "connection"]
+            print("Salt registered with help", group, len(actual), flush=True)
 
         for args, code in [
             (["onec_cluster.list", "profile=missing"], "PROFILE_UNKNOWN"),

@@ -19,7 +19,26 @@ def managed(
     profile=None,
     connection=None,
 ):
-    """Reconcile ordered rules; activation is a separate execution operation."""
+    """Reconcile the complete ordered assignment rule list for one worker.
+
+    Select a ``server`` UUID or a unique ``agent_host`` and ``agent_port``.
+    List each rule once. Extra rules cause failure unless ``prune: true``
+    authorizes deletion, including rules added by others. ``test=True`` plans
+    edits without writing. Cluster-wide activation is a separate operation.
+
+    .. code-block:: yaml
+
+        lab-worker-rules:
+          onec_rule.managed:
+            - cluster: 12345678-1234-4234-8234-123456789abc
+            - auth: lab_cluster_admin
+            - server: 32345678-1234-4234-8234-123456789abc
+            - prune: false
+            - rules:
+                - object_variant: connection
+                  infobase_name: LabLedger
+                  rule_type: auto
+    """
     return _apply(
         __salt__,
         __opts__,
@@ -48,7 +67,25 @@ def present(
     profile=None,
     connection=None,
 ):
-    """Insert or move one exact rule, preserving other rules and their order."""
+    """Insert or move one assignment rule without reordering other rules.
+
+    Choose a worker and specify either ``object_type`` or ``object_variant``.
+    Omit zero-based ``position`` to keep a match in place or append a new rule.
+    A conflicting action or priority for the same selector fails. ``test=True``
+    previews the edit without writing. This state never activates rules.
+
+    .. code-block:: yaml
+
+        lab-ledger-placement:
+          onec_rule.present:
+            - cluster: 12345678-1234-4234-8234-123456789abc
+            - auth: lab_cluster_admin
+            - server: 32345678-1234-4234-8234-123456789abc
+            - object_variant: connection
+            - infobase_name: LabLedger
+            - rule_type: auto
+            - priority: 1
+    """
     return _apply(
         __salt__,
         __opts__,
@@ -76,7 +113,25 @@ def absent(
     profile=None,
     connection=None,
 ):
-    """Remove only an exact unambiguous rule, without applying cluster changes."""
+    """Remove one unambiguous assignment rule without activating changes.
+
+    Specify the worker, exact selector, ``rule_type`` and matching ``priority``.
+    Duplicate matches fail. Rules have no owner label; review placement before
+    removing a rule another operator may rely on. ``test=True`` checks the
+    current list without writing.
+
+    .. code-block:: yaml
+
+        retired-lab-placement:
+          onec_rule.absent:
+            - cluster: 12345678-1234-4234-8234-123456789abc
+            - auth: lab_cluster_admin
+            - server: 32345678-1234-4234-8234-123456789abc
+            - object_variant: connection
+            - infobase_name: RetiredLabLedger
+            - rule_type: auto
+            - priority: 1
+    """
     return _apply(
         __salt__,
         __opts__,

@@ -95,7 +95,13 @@ def test_invalid_before_rac(api, bad):
 def test_guard_and_verify_update(api, func):
     m, rac = api
     call = getattr(m, func)
-    rac.side_effect = [HIGH + V, HIGH + V, CommandError("timeout"), LOW + V, LOW + V]
+    rac.side_effect = [
+        HIGH + V,
+        HIGH + V,
+        CommandError("RAC_TIMEOUT: verify state"),
+        LOW + V,
+        LOW + V,
+    ]
     with pytest.raises(SettingsError, match="CONFLICT"):
         call(**K, settings=LOWER, expected_data_version="ab", test=False)
     assert call(**K, settings=LOWER, test=False)["reconciled_after_error"]
@@ -215,7 +221,7 @@ def test_activate_exact_cluster_snapshot_only(api):
     rac.side_effect = [
         CLUSTER + V,
         CLUSTER + V,
-        CommandError("timeout"),
+        CommandError("RAC_TIMEOUT: verify state"),
         ACTIVE + V,
         ACTIVE + V,
     ]
@@ -262,3 +268,88 @@ def test_fail_if_not_exactly_active(api, after):
     with pytest.raises(CommandError, match="UNCONFIRMED"):
         m.activate_cluster(C, [ID], "aa", test=False)
     assert len(writes(rac)) == 1
+
+
+@pytest.mark.parametrize(
+    "field,value", [("cluster", S), ("server", C), ("server", "invalid")]
+)
+@pytest.mark.parametrize("operation", ["list", "snapshot", "update"])
+def test_server_scope_conflict_is_never_projected_or_written(
+    api, field, value, operation
+):
+    from saltext.onec.clients.inventory import inventory
+
+    m, rac = api
+    row = HIGH.replace("service :", f"{field} : {value}\nservice :")
+    rac.return_value = row if operation == "list" else row + V
+    client = m._Client({}, {}, None)
+    with pytest.raises(SettingsError) as error:
+        if operation == "list":
+            inventory(client, "service-setting-server", C, S, None)
+        elif operation == "snapshot":
+            m.snapshot("server", C, S)
+        else:
+            m.update(**K, settings=LOWER, test=False)
+    assert value not in str(error.value)
+    assert rac.call_count == 1 and not writes(rac)
+
+
+def test_scope_bound_inventory_keeps_uuid_and_filters_extra_metadata(api):
+    m, rac = api
+    rac.return_value = (
+        HIGH.replace("service :", f"cluster : {C}\nserver : {S.upper()}\nservice :") + V
+    )
+    (item,) = m.snapshot("server", C, S)["settings"]
+    assert item["setting"] == ID and not {"server", "cluster"}.intersection(item)
+
+
+def test_server_row_cannot_confirm_cluster_scope(api):
+    m, rac = api
+    rac.return_value = CLUSTER.replace("service :", f"server : {S}\nservice :") + V
+    with pytest.raises(SettingsError, match="SERVICE_SCOPE"):
+        m.snapshot("cluster", C)
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["RAC_CONFLICT", "RAC_AUTH_CLUSTER", "RAC_LICENSE_REQUIRED", "RAC_UNSUPPORTED"],
+)
+@pytest.mark.parametrize("action", ["insert", "update", "remove", "apply"])
+def test_rejected_operation_cannot_claim_concurrent_success(api, code, action):
+    m, rac = api
+    before, after = {
+        "insert": (V, LOW + V),
+        "update": (HIGH + V, LOW + V),
+        "remove": (LOW + V, V),
+        "apply": (CLUSTER + V, ACTIVE + V),
+    }[action]
+    rac.side_effect = [before, CommandError(code + ": test marker"), after]
+    with pytest.raises(CommandError, match=code) as exc:
+        if action == "apply":
+            m.activate_cluster(C, [ID], "aa", test=False)
+        elif action == "remove":
+            m.remove(**K, confirm=ID, expected_data_version="aa", test=False)
+        else:
+            m.ensure(**K, settings=LOWER, test=False)
+    assert "test marker" not in str(exc.value)
+    assert len(writes(rac)) == 1 and rac.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "code", ["RAC_DECODE", "RAC_STDERR", "RAC_OUTPUT_LIMIT", "UNKNOWN"]
+)
+def test_insert_cannot_ignore_an_unreadable_identity(api, code):
+    m, rac = api
+    rac.side_effect = [V, CommandError(code + ": do not disclose"), LOW + V]
+    with pytest.raises(CommandError, match="SERVICE_UNCONFIRMED") as exc:
+        m.ensure(**K, settings=LOWER, test=False)
+    assert "do not disclose" not in str(exc.value)
+    assert rac.call_count == 2 and len(writes(rac)) == 1
+
+
+def test_server_settings_cannot_be_activated_by_cluster_api(api):
+    m, rac = api
+    server = m._api("server", C, S, None, None)
+    with pytest.raises(SettingsError, match="SERVICE_CONFIRM"):
+        server.activate_cluster([ID], "aa", False)
+    rac.assert_not_called()

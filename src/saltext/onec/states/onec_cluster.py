@@ -16,15 +16,58 @@ def managed(
     expected_data_version=None,
     connection=None,
 ):
-    """Change existing cluster properties, never create a new cluster."""
+    """Update only the specified properties of an existing cluster.
+
+    ``name`` is a label. Supply the ``cluster`` UUID unless RAS lists exactly
+    one cluster. ``agent_auth`` references agent credentials in Pillar.
+    ``expected_data_version`` can guard a change; changes to ``lifetime_limit``
+    are refused. ``test=True`` previews differences without writing.
+
+    .. code-block:: yaml
+
+        lab-cluster-timeout:
+          onec_cluster.managed:
+            - cluster: 12345678-1234-4234-8234-123456789abc
+            - agent_auth: lab_agent_admin
+            - settings:
+                expiration_timeout: 120
+    """
     return _apply(__salt__, __opts__, "onec_cluster.update", locals(), label_only=True)
 
 
 def present(name, host, port, agent_auth=None, profile=None, connection=None):
-    """Guarantee registration by exact name and host/port, not other settings."""
+    """Register a cluster by exact name, host and port if missing.
+
+    Use the cluster endpoint, not the RAS port. ``agent_auth`` references
+    agent credentials in Pillar. A conflicting name or endpoint fails rather
+    than replacing an existing cluster. ``test=True`` checks registrations
+    without creating a cluster or testing write access.
+
+    .. code-block:: yaml
+
+        LabCluster:
+          onec_cluster.present:
+            - profile: lab
+            - host: cluster.example.org
+            - port: 1641
+            - agent_auth: lab_agent_admin
+    """
     return _apply(__salt__, __opts__, "onec_cluster.ensure", locals(), scope=None)
 
 
 def absent(name, cluster, confirm, auth=None, profile=None, connection=None):
-    """Only a verified explicitly named and confirmed empty cluster may be removed."""
+    """Remove an empty, idle cluster with a single main server.
+
+    Verify the exact name and repeat the ``cluster`` UUID in ``confirm``.
+    The last cluster is protected. Prevent new activity and concurrent changes
+    during removal. ``test=True`` checks inventory without deleting anything.
+
+    .. code-block:: yaml
+
+        RetiredLabCluster:
+          onec_cluster.absent:
+            - cluster: 12345678-1234-4234-8234-123456789abc
+            - auth: lab_cluster_admin
+            - confirm: 12345678-1234-4234-8234-123456789abc
+    """
     return _apply(__salt__, __opts__, "onec_cluster.remove", locals(), scope=None)

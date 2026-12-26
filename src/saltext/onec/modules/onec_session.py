@@ -29,7 +29,19 @@ def list_(
     app_id=None,
     connection=None,
 ):
-    """List sessions, optionally scoped to a verified IB."""
+    """
+    Return a list of session dictionaries for the ``cluster`` UUID.
+
+    Optionally restrict the query to an ``infobase`` UUID. The local filters
+    ``user_name``, ``host`` and ``app_id`` must all match exactly when supplied.
+    Set ``auth`` to a credential name in Pillar ``onec:credentials``.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_session.list cluster="$CLUSTER" infobase="$IB" app_id=WebClient profile=primary auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     filters = {
         key: _text(value, empty=key == "user-name")
@@ -47,7 +59,19 @@ def list_(
 
 
 def info(cluster, session, auth=None, profile=None, connection=None):
-    """Fetch only the requested session UUID and selected fields."""
+    """
+    Return one session dictionary after checking the requested UUID.
+
+    Pass ``cluster`` and ``session`` as UUIDs, not the numeric session ID.
+    Set ``auth`` to a credential name in Pillar ``onec:credentials``. A missing
+    or mismatched session raises an error.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_session.info cluster="$CLUSTER" session="$SESSION" profile=primary auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     return _public(_session.session_info(_client(profile), cluster, session, auth))
 
@@ -62,7 +86,24 @@ def terminate(
     error_message=None,
     connection=None,
 ):
-    """One identified interactive session only, with explicit confirmation."""
+    """
+    Terminate one verified interactive session in the specified cluster.
+
+    There is no test mode: this ends the session immediately. Check ``list``
+    and ``info`` first. Repeat the lowercase ``session`` UUID in ``confirm``
+    and supply the expected ``infobase`` UUID to guard against a mismatch.
+    ``error_message`` gives the reason, not advance notice. ``auth`` names a
+    credential in Pillar ``onec:credentials``.
+
+    Return ``False`` if initially absent or ``True`` after a successful command
+    and verified absence. Recheck the session manually after an error.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_session.terminate cluster="$CLUSTER" session="$SESSION" infobase="$IB" confirm="$CONFIRM_SESSION" profile=lab auth=cluster_admin
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
         if confirm != session:

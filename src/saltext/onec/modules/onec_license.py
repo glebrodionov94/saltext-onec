@@ -20,7 +20,21 @@ def list_(
     profile=None,
     connection=None,
 ):
-    """Use a process or server for source=process; session or infobase for source=session."""
+    """
+    Return a list of license records reported by RAC for the ``cluster`` UUID.
+
+    With ``source=process`` (default), filter by ``process`` or ``server``.
+    With ``source=session``, filter by ``session`` or ``infobase``. Supply at
+    most one filter UUID. ``auth`` names a credential in Pillar ``onec:credentials``.
+    The result omits keys and serial numbers. An empty list does not mean that
+    no licenses are installed.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_license.list cluster="$CLUSTER" source=session infobase="$IB" profile=primary auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     return _Runtime(__opts__, __pillar__, cluster, auth, profile).licenses(
         source, process, server, session, infobase

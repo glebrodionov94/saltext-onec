@@ -21,13 +21,35 @@ def _client(profile):
 
 
 def list_(cluster, auth=None, profile=None, connection=None):
-    """List registered working servers."""
+    """List working servers registered in a cluster.
+
+    Pass a ``cluster`` UUID and a cluster Pillar reference in ``auth``. Returns
+    a list of server UUIDs, agent endpoints, roles, status and available limits.
+    Use the UUID, not the display name, for changes.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.list cluster="$C" auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     return _public(_settings.servers(_client(profile), cluster, auth))
 
 
 def info(cluster, server, auth=None, profile=None, connection=None):
-    """Return the identified server and its current version."""
+    """Read one working server by cluster and server UUID.
+
+    ``auth`` names a cluster credential in Pillar. Returns a mapping of
+    endpoint, role, status, limits and ``data_version``. Use this version for
+    guarded updates, not a version from the server list.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.info cluster="$C" server="$S" auth=cluster_reader
+    """
     profile = _bind(__opts__, profile, connection)
     client = _client(profile)
     row = _one(
@@ -62,7 +84,22 @@ def update(
     expected_data_version=None,
     connection=None,
 ):
-    """Reconcile only named settings on an existing worker."""
+    """Update selected settings on an existing working server.
+
+    Pass the ``cluster`` and ``server`` UUIDs, a ``settings`` mapping and a
+    cluster Pillar reference in ``auth``. To guard a change, copy
+    ``expected_data_version`` from the server's ``data_version`` in
+    ``onec_server.info``. Role changes are refused.
+
+    Returns old and new values or ``{}`` if unchanged. ``test=True`` previews
+    the change without writing.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.update cluster="$C" server="$S" settings='{"connections_limit":256}' auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
@@ -89,7 +126,22 @@ def ensure(
     test=True,
     connection=None,
 ):
-    """Register a normal working server, refusing configuration drift."""
+    """Register a normal working server in the specified cluster.
+
+    The case-insensitive ``agent_host`` and integer ``agent_port`` identify the
+    worker. Supply one ``port_range`` as ``min:max`` and a cluster Pillar
+    reference in ``auth``. A conflicting range or explicit ``settings`` value is
+    rejected rather than overwritten.
+
+    Returns the registration change or ``{}`` for a match. ``test=True`` plans
+    only; the worker UUID is available after registration.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.ensure cluster="$C" agent_host=worker.example.org agent_port=1640 port_range='1660:1691' auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
@@ -119,7 +171,23 @@ def remove(
     drain_interval=5,
     activity_scope="cluster",
 ):
-    """Unregister an idle secondary server by confirmed UUID."""
+    """Unregister an idle secondary server from the specified cluster.
+
+    Repeat the ``server`` UUID in ``confirm``. ``auth`` names a cluster
+    credential in Pillar. The worker must be active with another active, enabled
+    main server. The idle check covers the cluster unless
+    ``activity_scope=server``. Set ``wait_idle=True`` to poll before a write.
+
+    Warning: Removal is irreversible. Prevent new connections. ``test=True``
+    checks without waiting or writing. Returns the server UUID change or ``{}``
+    if already absent.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.remove cluster="$C" server="$S" confirm="$S" auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
@@ -139,7 +207,19 @@ def remove(
 
 
 def enable(cluster, server, auth=None, profile=None, test=True, connection=None):
-    """Enable the specified working server without terminating sessions."""
+    """Enable a working server by cluster and server UUID.
+
+    ``auth`` names a cluster administrator in Pillar. This sets the
+    administrative flag, not the OS service state, and does not prove readiness.
+    Returns the old and new ``enabled`` values or ``{}`` if already enabled.
+    ``test=True`` only previews the change.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.enable cluster="$C" server="$S" auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
@@ -159,7 +239,23 @@ def disable(
     drain_interval=5,
     activity_scope="cluster",
 ):
-    """Disable the specified working server without terminating sessions."""
+    """Disable an idle secondary server without terminating sessions.
+
+    Pass the ``cluster`` and ``server`` UUIDs and a cluster Pillar reference in
+    ``auth``. The active worker needs another active, enabled main server. The
+    idle check covers the cluster unless ``activity_scope=server``. Use
+    ``wait_idle=True`` for bounded polling before a write.
+
+    Returns the ``enabled`` change or ``{}`` if already disabled. ``test=True``
+    checks without waiting or writing. Prevent new connections during
+    maintenance.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.disable cluster="$C" server="$S" auth=cluster_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
@@ -178,7 +274,19 @@ def disable(
 
 
 def workload(cluster, server, auth=None, profile=None, connection=None):
-    """Count activity of one worker; unknown ownership is never proof of idle."""
+    """Measure activity on one active working server.
+
+    Supply the ``cluster`` and ``server`` UUIDs and a cluster Pillar reference
+    in ``auth``. Returns process, session and connection counts, including a
+    separate internal count, plus ``unknown`` and ``idle``. Unknown ownership is
+    not proof of idleness.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.workload cluster="$C" server="$S" auth=cluster_reader
+    """
     return _lifecycle.workload(
         _client(_bind(__opts__, profile, connection)), cluster, server, auth
     )
@@ -193,7 +301,21 @@ def wait_idle(
     drain_timeout=120,
     drain_interval=5,
 ):
-    """Poll only: never reroute, terminate or disconnect clients."""
+    """Poll one active working server until it is idle.
+
+    Supply the ``cluster`` and ``server`` UUIDs and a cluster Pillar reference
+    in ``auth``. ``drain_timeout`` and ``drain_interval`` are in seconds.
+    Returns the idle workload snapshot or raises on timeout, unknown ownership
+    or a failed read.
+
+    Polling never reroutes work, disconnects clients or prevents new activity.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_server.wait_idle cluster="$C" server="$S" auth=cluster_reader drain_timeout=120 drain_interval=5
+    """
     return _lifecycle.wait_idle(
         _client(_bind(__opts__, profile, connection)),
         cluster,

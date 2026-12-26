@@ -23,7 +23,18 @@ def _check(scope, cluster):
 
 
 def list_(scope, cluster=None, auth=None, profile=None, connection=None):
-    """List administrators of exactly one authority."""
+    """List administrators for one agent or cluster.
+
+    Use ``scope=agent`` without ``cluster``, or ``scope=cluster`` with a cluster
+    UUID. ``auth`` names a Pillar credential for that scope. Returns a list of
+    names, authentication methods and access flags, not passwords.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_admin.list scope=cluster cluster="$C" auth=cluster_admin
+    """
     profile = _bind(__opts__, profile, connection)
     _check(scope, cluster)
     return _public(_admin.admins(_client(profile), cluster, auth))
@@ -42,7 +53,22 @@ def ensure(
     test=True,
     connection=None,
 ):
-    """Ensure a password or OS admin. Never silently replace an existing method."""
+    """Register an administrator without rotating an existing password.
+
+    Use ``scope=agent`` alone or ``scope=cluster`` with a cluster UUID. ``auth``
+    names the current writer in Pillar. Supply a separate Pillar ``credential``
+    whose user matches ``name``, or use ``os_user`` after bootstrap.
+
+    The first administrator requires ``bootstrap=True`` and a writable password
+    account. Only agent administrators can be read-only. Returns the added name
+    and scope or ``{}`` if compatible. ``test=True`` previews the change.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_admin.ensure name=auditor scope=agent auth=agent_admin credential=agent_auditor read_only=True test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         _check(scope, cluster)
@@ -62,7 +88,21 @@ def ensure(
 def remove(
     name, scope, cluster=None, auth=None, profile=None, test=True, connection=None
 ):
-    """Remove a different admin; keep the authenticated writer."""
+    """Remove an administrator by exact name from one authority.
+
+    Use ``scope=agent`` alone or ``scope=cluster`` with a cluster UUID. ``auth``
+    must name a different writable administrator in Pillar. Returns the removed
+    name and scope, or ``{}`` if absent.
+
+    Warning: Removal is irreversible. ``test=True`` checks the request without
+    revoking access. The caller and last writer are protected.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_admin.remove name=auditor scope=agent auth=agent_admin test=True
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         _check(scope, cluster)

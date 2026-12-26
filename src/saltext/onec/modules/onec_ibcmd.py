@@ -10,7 +10,20 @@ __opts__ = {}
 
 
 def create_file(db_path, profile=None, connection=None):
-    """Create a new file database; the target directory must not exist."""
+    """
+    Create a disposable file infobase with local IBCMD.
+
+    There is no test mode: this writes immediately. Set ``db_path`` to a new
+    absolute local directory under an existing private parent. Even an empty
+    target directory is refused. Return the directory ``path`` and the size
+    of ``1Cv8.1CD`` in ``bytes``. Inspect the target after any failure.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_ibcmd.create_file db_path=/srv/ib-lab/empty profile=lab
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
         return _client.create_file(
@@ -19,7 +32,21 @@ def create_file(db_path, profile=None, connection=None):
 
 
 def dump_file(db_path, destination, profile=None, connection=None):
-    """Export an offline single-file database to a new .dt file."""
+    """
+    Export a copy of an offline file infobase to a new ``.dt`` file.
+
+    There is no test mode: this writes immediately. Keep the trusted single-file
+    infobase at ``db_path`` offline throughout. Use absolute local paths. The
+    ``destination`` must be a new file outside the source directory, under a
+    private parent. Return the dump ``path`` and size in ``bytes``. This does
+    not verify that the dump can be restored.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_ibcmd.dump_file db_path=/srv/ib-lab/empty destination=/srv/ib-lab/first.dt profile=lab
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
         return _client.dump_file(
@@ -28,7 +55,20 @@ def dump_file(db_path, destination, profile=None, connection=None):
 
 
 def restore_file(source, db_path, profile=None, connection=None):
-    """Create a new database from a trusted .dt; never restore in place."""
+    """
+    Create a new file infobase from a trusted ``.dt`` archive.
+
+    There is no test mode: this writes immediately. Use absolute local paths
+    for ``source`` and ``db_path``. The target directory must not exist and
+    its parent must be private. Never restore in place. Return the directory
+    ``path`` and the size of ``1Cv8.1CD`` in ``bytes``, not an integrity check.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_ibcmd.restore_file source=/srv/ib-lab/first.dt db_path=/srv/ib-lab/restored profile=lab
+    """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
         return _client.restore_file(
@@ -37,6 +77,19 @@ def restore_file(source, db_path, profile=None, connection=None):
 
 
 def config_info(db_path, profile=None, connection=None):
-    """Return configuration name, UUID and direct ConfigVersions entry count."""
+    """
+    Read configuration metadata from a copy of an offline file infobase.
+
+    Set ``db_path`` to the absolute local directory of a trusted single-file
+    infobase. Keep it offline and allow space for a temporary copy beside it.
+    Return ``name``, ``id`` (configuration UUID) and ``metadata_count`` (direct
+    entries in ``ConfigVersions``). An empty configuration has no name or UUID.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_ibcmd.config_info db_path=/srv/ib-lab/restored profile=lab
+    """
     profile = _bind(__opts__, profile, connection)
     return _client.config_info(_connection(__opts__, profile, tool="ibcmd"), db_path)

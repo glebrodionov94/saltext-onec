@@ -23,6 +23,13 @@ def _legacy_server_supported(client, mode, error):
     }.intersection(modes)
 
 
+def _check_setting_scope(row, flags):
+    """Some RAC builds omit scope IDs; never discard a conflicting one."""
+    for scope in ("cluster", "server"):
+        if scope in row and f"--{scope}=" + canonical_id(row[scope]) not in flags:
+            raise SettingsError("SERVICE_SCOPE: unexpected setting identity")
+
+
 def _legacy_server_settings(client, flags):
     data, _ = rows(client.run(["service-setting", "list", *flags]), "setting")
     allowed = {
@@ -37,9 +44,7 @@ def _legacy_server_settings(client, flags):
     for row in data:
         if row.keys() - allowed:
             raise SettingsError("SERVICE_SCHEMA: unsupported legacy inventory")
-        for scope in ("cluster", "server"):
-            if scope in row and f"--{scope}=" + canonical_id(row[scope]) not in flags:
-                raise SettingsError("SERVICE_SCOPE: unexpected legacy identity")
+        _check_setting_scope(row, flags)
         service = _text(row.get("service-name"))
         ib = _text(row.get("infobase-name"), empty=True)
         if any(c in service or c in ib for c in "/\\:="):
@@ -72,4 +77,7 @@ def inventory(client, mode, cluster, scope, auth):
             raise
         return _legacy_server_settings(client, flags)
     data, _ = rows(output, key)
+    if key == "setting":
+        for row in data:
+            _check_setting_scope(row, flags)
     return public(_pick(data, fields))

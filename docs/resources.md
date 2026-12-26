@@ -1,6 +1,6 @@
 # Ресурсы 1С в Salt
 
-Устанавливается один пакет `saltext-onec`. В SLS используйте одну точку: `onec_ресурс.функция`, например `onec_cluster.managed`. См. [сигнатуры 2.0.0rc1](api.md). Справка по вызовам: `salt-call sys.argspec 'onec_*'`, `salt-call sys.list_state_functions 'onec*'`. Инвентаризация: `salt-call onec_cluster.list`, затем с проверенным UUID в переменной `C` — `salt-call onec_server.list cluster="$C" auth=cluster_root`. Доступность активного центрального узла, RAS и версии: `salt-call onec_health.check require_same_version=True`. Это не проверка лицензии или входа в базу.
+Устанавливается один пакет `saltext-onec`. В SLS используйте одну точку: `onec_ресурс.функция`, например `onec_cluster.managed`. См. [сигнатуры 1.0.0rc1](api.md). Справка по вызовам: `salt-call sys.argspec 'onec_*'`, `salt-call sys.list_state_functions 'onec*'`. Инвентаризация: `salt-call onec_cluster.list`, затем с проверенным UUID в переменной `C` — `salt-call onec_server.list cluster="$C" auth=cluster_root`. Доступность активного центрального узла, RAS и версии: `salt-call onec_health.check require_same_version=True`. Это не проверка лицензии или входа в базу.
 
 ## Как выбрать цель
 
