@@ -23,6 +23,56 @@ _RULE_DEFAULT = {
     "priority": "0",
 }
 
+_LEGACY_FIELDS = (
+    "rule",
+    "object-type",
+    "infobase-name",
+    "rule-type",
+    "application-ext",
+    "priority",
+)
+
+
+def _legacy_rule(row, flags, position):
+    # A legacy object-type is not a modern object-variant or a service ID.
+    if (
+        not all(key in row for key in _LEGACY_FIELDS)
+        or row.keys()
+        & {
+            "object-variant",
+            "service",
+            "active",
+            "id",
+            "uuid",
+            "infobase",
+            "process",
+            "session",
+            "connection",
+            "manager",
+            "setting",
+            "storage",
+        }
+        or any(key.endswith(("-id", "-uuid")) for key in row)
+    ):
+        raise _Invalid("Unexpected legacy rule format")
+    for key in ("cluster", "server"):
+        if key in row and f"--{key}={_id(row[key])}" not in flags:
+            raise _Invalid("RULE_CONFLICT: unexpected rule scope")
+    if "position" in row and row["position"] != str(position):
+        raise _Invalid("RULE_CONFLICT: unexpected rule position")
+    _text(row["object-type"], True)
+    _validate_fields(row)
+    return {key: row[key] for key in _LEGACY_FIELDS}
+
+
+def _validate_fields(spec):
+    if spec.get("rule-type") not in ("always", "auto", "never"):
+        raise _Invalid("Missing or invalid rule-type")
+    if not re.fullmatch("[0-9]{1,9}", str(spec["priority"])):
+        raise _Invalid("Invalid priority")
+    for key in ("infobase-name", "application-ext"):
+        _text(spec[key], True)
+
 
 def _rule(data):
     if not isinstance(data, dict) or set(data) - set(_RULE_DEFAULT) - {
@@ -31,17 +81,12 @@ def _rule(data):
     }:
         raise _Invalid("Unexpected rule fields")
     spec = {**_RULE_DEFAULT, **data}
-    if spec.get("rule-type") not in ("always", "auto", "never"):
-        raise _Invalid("Missing or invalid rule-type")
+    _validate_fields(spec)
     if spec["object-variant"] == "service":
         _text(spec.get("service"))
     elif spec["object-variant"] != "connection" or "service" in spec:
         raise _Invalid("Unexpected object-variant or service")
-    if not re.fullmatch("[0-9]{1,9}", str(spec["priority"])):
-        raise _Invalid("Invalid priority")
     spec["priority"] = str(int(spec["priority"]))
-    for key in ("infobase-name", "application-ext"):
-        _text(spec[key], True)
     return spec
 
 
@@ -55,6 +100,8 @@ def _fetch_rules(client, flags, *, allow_plain=False):
     )
     if not allow_plain:
         _version(v)
+    elif v is None and any("object-type" in row for row in rows):
+        return [_legacy_rule(row, flags, i) for i, row in enumerate(rows)], None
     result = []
     for row in rows:
         if not set(_RULE_DEFAULT) <= set(row) or row.get("active") not in ("yes", "no"):
@@ -75,7 +122,18 @@ def rules(client, cluster, server, auth=None):
     )[0]
 
 
+def _ambiguous_copies(rows, want):
+    statuses = {frozenset(spec.items()): set() for spec in want}
+    for row in rows:
+        key = frozenset(_spec(row).items())
+        if key in statuses:
+            statuses[key].add(row.get("active"))
+    return any(len(values) > 1 for values in statuses.values())
+
+
 def _plan(rows, want, prune):
+    if prune and _ambiguous_copies(rows, want):
+        raise _Invalid("Ambiguous active and pending copies of a desired rule")
     pool = list(rows)
     steps = []
     for pos, spec in enumerate(want):
@@ -117,7 +175,14 @@ def rules_managed(client, cluster, server, desired, prune=False, auth=None, test
     for verified, (action, pos, uid) in enumerate(steps):
         expected = [(_spec(row), row["rule"]) for row in rows]
         opts = [*flags, _version(v)]
+        progress = f"{verified} of {len(steps)} steps verified"
+        warning = f"{progress}; possible partial change; re-read before retrying"
         if action == "remove":
+            # Readback verifies order and UUIDs, but activation can change independently.
+            if verified and _ambiguous_copies(rows, want):
+                raise _Failed(
+                    f"RULE_CONFLICT: Ambiguous active and pending copies; {warning}"
+                )
             if expected.pop(pos)[1] != uid:
                 raise _Failed("Rule order conflict")
             args = ["rule", "remove", *opts, "--rule=" + uid]
@@ -142,8 +207,6 @@ def rules_managed(client, cluster, server, desired, prune=False, auth=None, test
                     *opts,
                     *_options({k: v for k, v in want[pos].items() if v}),
                 ]
-        progress = f"{verified} of {len(steps)} steps verified"
-        warning = f"{progress}; possible partial change; re-read before retrying"
         unconfirmed = f"RULE_UNCONFIRMED: {warning}"
         try:
             reply = client.run(args)
@@ -160,7 +223,23 @@ def rules_managed(client, cluster, server, desired, prune=False, auth=None, test
                 raise _Invalid(f"RAC_ACCESS_DENIED: {warning}") from None
             raise _Invalid(unconfirmed) from None
         except _Failed as exc:
-            if action == "insert" and str(exc).partition(":")[0] == "RAC_STDERR":
+            code = str(exc).partition(":")[0]
+            # A matching concurrent change cannot confirm an explicitly rejected edit.
+            if code in {
+                "RAC_AUTH",
+                "RAC_AUTH_AGENT",
+                "RAC_AUTH_CLUSTER",
+                "RAC_ACCESS_DENIED",
+                "RAC_CONFLICT",
+                "RAC_LICENSE_REQUIRED",
+                "RAC_NOT_FOUND",
+                "RAC_UNSUPPORTED",
+                "RAC_VERSION_REQUIRED",
+                "RAC_SERVICE_CONNECTION",
+            }:
+                detail = warning if verified else "RAC rejected the rule change"
+                raise _Failed(f"{code}: {detail}") from None
+            if action == "insert" and code == "RAC_STDERR":
                 raise _Failed(f"{unconfirmed}; write error: RAC_STDERR") from None
             reply = None
             changes["reconciled_after_error"] = True

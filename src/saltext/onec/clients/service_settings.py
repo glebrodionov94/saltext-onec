@@ -6,6 +6,7 @@ from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _test, _text
 
 from .common import _cluster, _diff, _options, _snapshot, _version, _version_guard
+from .inventory import _legacy_server_settings, _legacy_server_supported
 
 _COUNTS = {
     "number-of-days-for-request-statistics-accumulation",
@@ -81,7 +82,15 @@ class Settings:
         return result, v
 
     def snapshot(self):
-        data, version = self._read(allow_plain=True)
+        try:
+            data, version = self._read(allow_plain=True)
+        except CommandError as error:
+            if not _legacy_server_supported(self.client, self.mode, error):
+                raise
+            return {
+                "data_version": None,
+                "settings": _legacy_server_settings(self.client, self.flags),
+            }
         keys = _FIELDS[self.scope] | {"setting", "service", "active", "infobase-name"}
         return public(
             {

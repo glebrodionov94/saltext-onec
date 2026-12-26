@@ -390,5 +390,19 @@ class RacTest(unittest.TestCase):
             "_run",
             side_effect=[row, row, a._Failed("lost"), ""],
         ) as run:
+            # Concurrent exit confirms absence, not that terminate succeeded.
+            with self.assertRaisesRegex(a._Failed, "RAC_FAILED:") as failure:
+                a.terminate_session(C, S, confirm=S)
+            self.assertNotIn("lost", str(failure.exception))
+            self.assertEqual(
+                [call.args[0][:2] for call in run.call_args_list],
+                [
+                    ["session", "list"],
+                    ["session", "info"],
+                    ["session", "terminate"],
+                    ["session", "list"],
+                ],
+            )
+        with patch.object(a, "_run", side_effect=[row, row, "", ""]) as run:
             self.assertTrue(a.terminate_session(C, S, confirm=S))
             self.assertEqual(run.call_count, 4)
