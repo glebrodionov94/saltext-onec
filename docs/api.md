@@ -1,5 +1,13 @@
-# Публичные сигнатуры saltext-onec 1.0.0rc6
+# Публичные сигнатуры saltext-onec 1.0.0rc7
 Префиксы `modules.` и `states.` здесь обозначают тип интерфейса. В salt-call и SLS их не пишут. `None` означает отсутствие явного аргумента. Справочник фиксируется вручную при пересмотре контракта; тесты не обновляют его. Ограничения см. в [матрице](compatibility.md), переход со старых имён — в [миграции](migration.md).
+
+## Контракт вызовов и ошибок
+
+* При выборе сервера по имени агента и порту состояния `onec_server.managed`, `enabled`, `disabled` передают исходную пару в execution. Для прямого вызова `onec_server.update`, `enable` или `disable` можно дополнительно потребовать совпадения поля `expected_agent_host` и целого `expected_agent_port` с записью указанного UUID. Пара задаётся полностью либо не задаётся вовсе.
+* `SaltInvocationError` применяется для ошибок аргументов (например, конфликт `profile` и `connection`, тип `test`, политика записи). Ошибки выполнения и ответа RAC относятся к `CommandExecutionError`. Проверки конкретных ресурсов могут по-прежнему выдавать `CommandExecutionError` для ограничений операции. Мониторинговый `onec_health.check` возвращает `healthy: false` и ненулевой код при сбое.
+* Явный отказ в записи нельзя подтвердить совпавшим чтением другого оператора. При потере подтверждения не повторяйте запись автоматически; выясните текущее состояние. `result: false` после отправки команды не гарантирует, что ресурс не изменился.
+* `test=True` возвращает план. В Salt state `result: null` при ожидаемом изменении, `true` при совпадении, `false` при ошибке. У execution признак `plan_only: true` означает, что применение заблокировано, в отличие от `unversioned: true` при разрешённой записи без версии. В состоянии предупреждение выдаётся через `comment`. `watch` не вызывает перезапуск или активацию: без `mod_watch` он действует как `require`. `onchanges` пропускает сверку при отсутствии изменений зависимости.
+* `onec_infobase.ensure` и `update`, `onec_infobase.present` и `managed` возвращают для изменения описания только `descr: {changed: true}`. Чтение через `info` по-прежнему возвращает описание. Не помещайте секреты в описание.
 
 ## Execution
 
@@ -67,8 +75,8 @@ modules.onec_rule.list(cluster, server, auth=None, profile=None, connection=None
 modules.onec_rule.pending(cluster, server, auth=None, profile=None, connection=None)
 modules.onec_rule.reconcile(cluster, server, rules, prune=False, auth=None, profile=None, test=True, connection=None, allow_unversioned=False)
 modules.onec_rule.remove(cluster, server, rule_type, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, auth=None, profile=None, test=True, connection=None, allow_unversioned=False)
-modules.onec_server.disable(cluster, server, auth=None, profile=None, test=True, connection=None, wait_idle=False, drain_timeout=120, drain_interval=5, activity_scope='cluster')
-modules.onec_server.enable(cluster, server, auth=None, profile=None, test=True, connection=None)
+modules.onec_server.disable(cluster, server, auth=None, profile=None, test=True, connection=None, wait_idle=False, drain_timeout=120, drain_interval=5, activity_scope='cluster', expected_agent_host=None, expected_agent_port=None)
+modules.onec_server.enable(cluster, server, auth=None, profile=None, test=True, connection=None, expected_agent_host=None, expected_agent_port=None)
 modules.onec_server.ensure(cluster, agent_host, agent_port, port_range, auth=None, settings=None, profile=None, test=True, connection=None)
 modules.onec_server.info(cluster, server, auth=None, profile=None, connection=None)
 modules.onec_server.list(cluster, auth=None, profile=None, connection=None)

@@ -1,7 +1,9 @@
 """Read-only health of a single profile, agent and cluster. Does not log in to an IB."""
 
+from saltext.onec.utils.errors import SaltCommandError as _SaltCommandError
+from saltext.onec.utils.errors import SaltInputError as _SaltInputError
+from saltext.onec.utils.errors import diagnostic as _diagnostic
 from saltext.onec.utils.parser import canonical_id as _id
-from saltext.onec.utils.transport import CommandError as _CommandError
 from saltext.onec.utils.transport import SettingsError as _SettingsError
 from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.validation import _test
@@ -120,8 +122,8 @@ def check(
         if not active:
             raise _SettingsError("NO_ACTIVE_MAIN: no enabled active central server")
         result.update(healthy=True, stage="complete")
-    except (_SettingsError, _CommandError) as exc:
-        result["error"] = str(exc)
+    except (_SaltCommandError, _SaltInputError) as exc:
+        result["error"] = _diagnostic(exc)
     except (RuntimeError, ValueError, TypeError, KeyError, AttributeError, OSError):
         result["error"] = "INCOMPLETE_CHECK: invalid or unavailable response"
     if not result["healthy"]:

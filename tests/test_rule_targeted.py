@@ -5,6 +5,7 @@ from unittest.mock import Mock, call
 import pytest
 
 from saltext.onec.clients import rules
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import (
     CommandError,
     SettingsError,
@@ -281,7 +282,7 @@ def test_invalid_target_or_test_rejected_before_io(name):
     ):
         with pytest.raises(SettingsError):
             op(client, C, S, spec, test=False)
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         op(client, C, S, SPEC, test=0)
     client.run.assert_not_called()
 

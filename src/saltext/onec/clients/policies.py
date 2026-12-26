@@ -1,5 +1,6 @@
 """Versioned resource counters, observation-only limits and restrictive profile edits."""
 
+from saltext.onec.utils.errors import is_refusal
 from saltext.onec.utils.normalization import options, public
 from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _test, _text
@@ -151,7 +152,9 @@ def _write(client, mode, flags, name, cmd, before, desired):
     metadata = {}
     try:
         client.run(cmd)
-    except CommandError:
+    except CommandError as exc:
+        if is_refusal(exc):
+            raise
         metadata["reconciled_after_error"] = True
     after, _ = _read(client, mode, flags)
     actual = _named(after, name)

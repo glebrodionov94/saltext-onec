@@ -5,6 +5,7 @@ import time
 from ipaddress import IPv4Address
 
 from saltext.onec.clients.workload import snapshot as _snapshot
+from saltext.onec.utils.errors import is_refusal
 from saltext.onec.utils.normalization import options
 from saltext.onec.utils.parser import canonical_id as _uuid
 from saltext.onec.utils.parser import created_id, rows
@@ -39,7 +40,7 @@ def _flags(client, cluster, auth, test):
 
 
 def _endpoint(row):
-    return row["agent-host"].casefold(), row["agent-port"]
+    return row["agent-host"].casefold(), int(row["agent-port"])
 
 
 def _inventory(client, flags):
@@ -77,18 +78,7 @@ def _write(client, flags, action, args):
     try:
         reply = client.run(["server", action, *flags, *args])
     except CommandError as exc:
-        if str(exc).partition(":")[0] in {
-            "RAC_AUTH",
-            "RAC_AUTH_CLUSTER",
-            "RAC_AUTH_AGENT",
-            "RAC_UNSUPPORTED",
-            "RAC_NOT_FOUND",
-            "RAC_LICENSE_REQUIRED",
-            "RAC_ACCESS_DENIED",
-            "RAC_CONFLICT",
-            "RAC_VERSION_REQUIRED",
-            "RAC_SERVICE_CONNECTION",
-        }:
+        if is_refusal(exc):
             refusal = exc
         metadata["reconciled_after_error"] = True
         reply = ""
@@ -340,14 +330,29 @@ def _toggle(
     drain_timeout=120,
     drain_interval=5,
     activity_scope="cluster",
+    expected_agent_host=None,
+    expected_agent_port=None,
 ):
     _policy(wait_idle, drain_timeout, drain_interval, activity_scope)
+    expected_endpoint = None
+    if expected_agent_host is not None or expected_agent_port is not None:
+        if (
+            type(expected_agent_port) is not int
+            or not 1 <= expected_agent_port <= 65535
+        ):
+            raise SettingsError(
+                "Expected agent host and integer agent port (1-65535) together"
+            )
+        expected_endpoint = (_text(expected_agent_host).casefold(), expected_agent_port)
     uid = _uuid(server)
     flags = _flags(client, cluster, auth, test)
     before = _inventory(client, flags)
     if uid not in before:
         raise SettingsError("Server UUID not found")
     row = before[uid]
+    endpoint = _endpoint(row)
+    if expected_endpoint is not None and endpoint != expected_endpoint:
+        raise SettingsError("RAC_IDENTITY_CONFLICT: unexpected server endpoint")
     if row["enabled"] == desired:
         return {}
     metadata = {}
@@ -369,7 +374,7 @@ def _toggle(
         if (
             not result
             or _peers(after, uid) != _peers(before, uid)
-            or _endpoint(result) != _endpoint(row)
+            or _endpoint(result) != endpoint
             or result["using"] != row["using"]
             or result["enabled"] != desired
         ):
@@ -377,9 +382,26 @@ def _toggle(
     return {"enabled": {"old": row["enabled"], "new": desired}, **metadata}
 
 
-def enabled(client, cluster, server, auth=None, test=True):
+def enabled(
+    client,
+    cluster,
+    server,
+    auth=None,
+    test=True,
+    expected_agent_host=None,
+    expected_agent_port=None,
+):
     """Set the administrative flag, not the server role."""
-    return _toggle(client, cluster, server, auth, test, "yes")
+    return _toggle(
+        client,
+        cluster,
+        server,
+        auth,
+        test,
+        "yes",
+        expected_agent_host=expected_agent_host,
+        expected_agent_port=expected_agent_port,
+    )
 
 
 def disabled(
@@ -392,6 +414,8 @@ def disabled(
     drain_timeout=120,
     drain_interval=5,
     activity_scope="cluster",
+    expected_agent_host=None,
+    expected_agent_port=None,
 ):
     """Disable an idle worker without terminating any workload."""
     return _toggle(
@@ -405,6 +429,8 @@ def disabled(
         drain_timeout,
         drain_interval,
         activity_scope,
+        expected_agent_host=expected_agent_host,
+        expected_agent_port=expected_agent_port,
     )
 
 

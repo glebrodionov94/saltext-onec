@@ -334,7 +334,7 @@ def test_unrecognized_admin_help_is_not_a_negative_capability_report(text):
 def test_malformed_version_error_does_not_repeat_output():
     client = rac("private 8.5.4.2072")
     client.local_help = Mock(return_value=HELP_85.format(scope="agent"))
-    with pytest.raises(SettingsError, match="VERSION_INVALID") as exc:
+    with pytest.raises(CommandError, match="VERSION_INVALID") as exc:
         queries.capabilities(client, "agent")
     assert "private" not in str(exc.value)
 

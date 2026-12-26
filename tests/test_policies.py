@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 pytestmark = pytest.mark.usefixtures("private_minion")
@@ -48,7 +49,9 @@ def api(name, monkeypatch, *responses):
 )
 def test_invalid_counter(bad, monkeypatch):
     mod, run = api("counter", monkeypatch, V)
-    with pytest.raises(SettingsError):
+    with pytest.raises(
+        InvocationError if "duration" in bad or "cpu_time" in bad else SettingsError
+    ):
         mod.ensure("monitor", C, bad, test=False)
     assert all(c.args[0][1] == "list" for c in run.call_args_list)
 

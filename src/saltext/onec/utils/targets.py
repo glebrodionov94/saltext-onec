@@ -1,7 +1,7 @@
 """Bind a single Salt state invocation to a stable RAC cluster UUID."""
 
+from saltext.onec.utils.errors import SaltCommandError, SaltInputError, diagnostic
 from saltext.onec.utils.parser import canonical_id
-from saltext.onec.utils.transport import CommandError, SettingsError
 
 
 class TargetError(ValueError):
@@ -20,8 +20,8 @@ def resolve(salt, cluster, scope="cluster", profile=None):
             rows = salt["onec_cluster.list"](
                 **({} if profile is None else {"profile": profile})
             )
-        except (CommandError, SettingsError) as exc:
-            raise TargetError(str(exc)) from None
+        except (SaltCommandError, SaltInputError) as exc:
+            raise TargetError(diagnostic(exc)) from None
         except Exception:  # noqa: BLE001 - never include underlying transport errors
             raise TargetError(
                 "Cannot read cluster inventory from RAS; no changes made"
@@ -71,8 +71,8 @@ def worker(salt, cluster, server, host, port, auth, profile):
         )
     try:
         rows = salt["onec_server.list"](cluster=cluster, auth=auth, profile=profile)
-    except (CommandError, SettingsError) as exc:
-        raise TargetError(str(exc)) from None
+    except (SaltCommandError, SaltInputError) as exc:
+        raise TargetError(diagnostic(exc)) from None
     except Exception:  # noqa: BLE001 - shield underlying CLI exceptions
         raise TargetError("SERVER_INVENTORY: cannot read working servers") from None
     if not isinstance(rows, list):

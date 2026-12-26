@@ -226,13 +226,25 @@ def remove(
         )
 
 
-def enable(cluster, server, auth=None, profile=None, test=True, connection=None):
+def enable(
+    cluster,
+    server,
+    auth=None,
+    profile=None,
+    test=True,
+    connection=None,
+    expected_agent_host=None,
+    expected_agent_port=None,
+):
     """Enable a working server by cluster and server UUID.
 
     ``auth`` names a cluster administrator in Pillar. This sets the
     administrative flag, not the OS service state, and does not prove readiness.
     Returns the old and new ``enabled`` values or ``{}`` if already enabled.
     ``test=True`` only previews the change.
+
+    Supply ``expected_agent_host`` and integer ``expected_agent_port`` together
+    to guard the UUID against endpoint changes. Host matching ignores case.
 
     CLI Example:
 
@@ -243,7 +255,15 @@ def enable(cluster, server, auth=None, profile=None, test=True, connection=None)
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
-            _lifecycle.enabled(_client(profile), cluster, server, auth, test)
+            _lifecycle.enabled(
+                _client(profile),
+                cluster,
+                server,
+                auth,
+                test,
+                expected_agent_host=expected_agent_host,
+                expected_agent_port=expected_agent_port,
+            )
         )
 
 
@@ -258,6 +278,8 @@ def disable(
     drain_timeout=120,
     drain_interval=5,
     activity_scope="cluster",
+    expected_agent_host=None,
+    expected_agent_port=None,
 ):
     """Disable an idle secondary server without terminating sessions.
 
@@ -269,6 +291,9 @@ def disable(
     Returns the ``enabled`` change or ``{}`` if already disabled. ``test=True``
     checks without waiting or writing. Prevent new connections during
     maintenance.
+
+    Supply ``expected_agent_host`` and integer ``expected_agent_port`` together
+    to guard the UUID against endpoint changes. Host matching ignores case.
 
     CLI Example:
 
@@ -289,6 +314,8 @@ def disable(
                 drain_timeout,
                 drain_interval,
                 activity_scope,
+                expected_agent_host=expected_agent_host,
+                expected_agent_port=expected_agent_port,
             )
         )
 

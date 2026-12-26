@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.onec.modules import onec_rule as api
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import (
     CommandError,
     SettingsError,
@@ -69,7 +70,7 @@ def test_old_insert_preflight_and_check_exact_scope(fake):
 
 @pytest.mark.parametrize("value", [None, 1, "true", {}, []])
 def test_only_boolean_opt_in(fake, value):
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         api.ensure(C, S, **RULE, allow_unversioned=value, test=False)
     fake.run.assert_not_called()
 

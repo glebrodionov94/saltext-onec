@@ -75,7 +75,7 @@ def capabilities(client, scope):
         raise SettingsError("SCOPE_INVALID: expected agent or cluster")
     version = client.run(["--version"]).strip()
     if not VERSION.fullmatch(version):
-        raise SettingsError("VERSION_INVALID: unexpected RAC version output")
+        raise CommandError("VERSION_INVALID: unexpected RAC version output")
     options = commands(client.local_help(scope), scope)
     if not {"admin list", "admin register", "admin remove"} <= options.keys():
         raise SettingsError("RAC_HELP: incomplete administrator commands")

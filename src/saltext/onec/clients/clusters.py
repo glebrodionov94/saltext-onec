@@ -1,5 +1,6 @@
 """Conservative cluster membership changes. Never infer a destructive target."""
 
+from saltext.onec.utils.errors import is_refusal
 from saltext.onec.utils.parser import canonical_id, created_id, rows
 from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _test, _text
@@ -59,7 +60,9 @@ def ensure(client, name, host, port, agent_auth=None, test=True):
     ack = None
     try:
         out = client.run(args)
-    except CommandError:
+    except CommandError as exc:
+        if is_refusal(exc):
+            raise
         change["reconciled_after_error"] = True
     else:
         ack = created_id(out, "cluster")

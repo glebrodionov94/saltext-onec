@@ -3,9 +3,10 @@
 from saltext.onec.clients import admin as _admin
 from saltext.onec.clients import admin_queries as _queries
 from saltext.onec.clients.rac import RacClient as _Client
+from saltext.onec.utils.errors import InvocationError as _Invalid
 from saltext.onec.utils.normalization import public as _public
-from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import input_id as _id
 from saltext.onec.utils.validation import write_policy as _policy
 from saltext.onec.utils.writer import writer as _writer
 
@@ -21,7 +22,11 @@ def _client(profile):
 
 def _check(scope, cluster):
     if scope not in ("agent", "cluster") or (scope == "agent") != (cluster is None):
-        raise _Invalid("Specify scope=agent without cluster or scope=cluster with UUID")
+        raise _Invalid(
+            "SCOPE_INVALID: specify scope=agent without cluster or scope=cluster with UUID"
+        )
+    if cluster is not None:
+        _id(cluster)
 
 
 def list_(scope, cluster=None, auth=None, profile=None, connection=None):

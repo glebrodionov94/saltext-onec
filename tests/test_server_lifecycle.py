@@ -3,6 +3,7 @@
 import pytest
 
 from saltext.onec.clients import servers
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 CLUSTER = "10000000-0000-0000-0000-000000000001"
@@ -125,7 +126,9 @@ def test_invalid_endpoint(host, port, span):
 )
 def test_bad_options(settings):
     client = Client()
-    with pytest.raises(SettingsError):
+    with pytest.raises(
+        InvocationError if "connections-limit" in settings else SettingsError
+    ):
         servers.present(client, CLUSTER, *AGENT, "operator", settings, False)
     assert not client.reads and not client.writes
 
@@ -271,7 +274,7 @@ def test_invalid_target_or_test_mode(field, bad):
     client = Client()
     args = {"cluster": CLUSTER, "server": WORKER, "auth": "operator", "test": False}
     args[field] = bad
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError if field == "test" else SettingsError):
         servers.absent(client, **args, confirm=args["server"])
     assert not client.reads and not client.writes
 

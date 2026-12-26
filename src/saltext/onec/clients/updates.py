@@ -7,6 +7,7 @@ its initial raw detail via _one (only VersionFlagUnsupported permits plain).
 
 import sys
 
+from saltext.onec.utils.errors import WRITE_ERRORS, is_refusal
 from saltext.onec.utils.parser import canonical_id, rows
 from saltext.onec.utils.transport import CommandError, SettingsError
 
@@ -91,18 +92,7 @@ def plain_update(client, mode, cluster, flags, write_auth, before, changes, test
         reply = client.run([mode, "update", *flags, *write_auth, *_options(patch)])
     except (CommandError, SettingsError) as exc:
         code = str(exc).partition(":")[0]
-        if code in {
-            "RAC_ACCESS_DENIED",
-            "RAC_AUTH",
-            "RAC_AUTH_AGENT",
-            "RAC_AUTH_CLUSTER",
-            "RAC_VERSION_CONFLICT",
-            "RAC_LICENSE_REQUIRED",
-            "RAC_UNSUPPORTED",
-            "RAC_TIMEOUT",
-            "RAS_UNAVAILABLE",
-            "RAC_NOT_FOUND",
-        }:
+        if is_refusal(exc) or code in WRITE_ERRORS:
             reason = code + "; "
         reply = None
     try:

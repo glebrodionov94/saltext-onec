@@ -1,18 +1,20 @@
 # Управление 1С через RAC в Salt
 
-В `saltext-onec` 1.0.0rc3 для каждого ресурса есть свой модуль. В SLS используйте `onec_ресурс.функция`, в `salt-call` — соответствующую execution-функцию. См. [сигнатуры](docs/api.md), [порядок ввода в эксплуатацию](docs/resources.md) и [настройку подключения](README.md). Расширение не запускает HTTP-сервер, не управляет поставщиком секретов и не требует отдельного API.
+В `saltext-onec` 1.0.0rc7 для каждого ресурса есть свой модуль. В SLS используйте `onec_ресурс.функция`, в `salt-call` — соответствующую execution-функцию. См. [сигнатуры](docs/api.md), [порядок ввода в эксплуатацию](docs/resources.md) и [настройку подключения](README.md). Расширение не запускает HTTP-сервер, не управляет поставщиком секретов и не требует отдельного API.
 
-Примеры рассчитаны на возможности RAC 8.5.4.2072 под Linux. Перед применением замените UUID, имена и адреса своими, проверьте выбранный RAS и выполните пробный запуск. Ограничения других сборок см. в [матрице](docs/compatibility.md).
+Примеры рассчитаны на возможности RAC 8.5.4.2072 под Linux и [профиль `primary`](README.md#несколько-экземпляров-и-версий). Перед применением замените UUID, имена и адреса своими, проверьте выбранный RAS и выполните пробный запуск. Ограничения других сборок см. в [матрице](docs/compatibility.md).
 
 ## Как state выбирает кластер
 
-В состояниях, где `cluster` необязателен, укажите ненулевой UUID существующего кластера или оставьте выбор модулю. Во втором случае state один раз запрашивает список кластеров на выбранном RAS. Для предварительной проверки используйте `onec_cluster.list`. Единственный кластер выбирается автоматически; его UUID возвращается в комментарии успешного state. При пустом, неоднозначном или повреждённом списке либо недоступном RAS state завершается с `result: false` без записи. Автовыбор действует также в `test=True`. UUID фиксируется на одну операцию, не между разными state или запусками. Для строгого закрепления цели, особенно при удалении или смене топологии, передавайте UUID явно.
+В состояниях, где `cluster` необязателен, укажите ненулевой UUID существующего кластера или оставьте выбор модулю. Во втором случае state один раз запрашивает список кластеров на выбранном RAS. Для предварительной проверки используйте `salt-call onec_cluster.list profile=primary`. Единственный кластер выбирается автоматически; его UUID возвращается в комментарии успешного state. При пустом, неоднозначном или повреждённом списке либо недоступном RAS state завершается с `result: false` без записи. Автовыбор действует также в `test=True`. UUID фиксируется на одну операцию, не между разными state или запусками. Для строгого закрепления цели, особенно при удалении или смене топологии, передавайте UUID явно.
 
 Для `onec_cluster.absent` обязательны `cluster` и совпадающий `confirm`. Для `onec_admin.present` и `onec_admin.absent` всегда указывайте область: `scope: agent` без `cluster` либо `scope: cluster` с UUID или с автовыбором. В execution-функциях `onec_admin.list`, `onec_admin.ensure`, `onec_admin.remove` при `scope=cluster` нужен явный UUID `cluster`; при `scope=agent` передавать его нельзя.
 
 ```yaml
 cluster-settings:
   onec_cluster.managed:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - agent_auth: agent_root
     - settings:
         load_balancing_mode: performance
@@ -20,11 +22,12 @@ cluster-settings:
 
 ## Выбор рабочего сервера
 
-У `onec_server.managed` и `onec_rule.managed` используйте **либо** `server` с UUID, **либо** пару `agent_host` и `agent_port`. Имя агента сравнивается без учёта регистра, без DNS-резолвинга и догадок о коротком имени. Порт — целое число 1–65535. Ноль или несколько совпадений, неполные данные инвентаризации, смешение способов — отказ до записи. Если указать только `agent_port`, именем агента станет `name` состояния. При явном `agent_host` или UUID имя состояния — метка. Результат поиска фиксируется как UUID до конца операции. Неявно найденные UUID видны в комментарии успешного state. Параметр `profile` выбирает [профиль minion](README.md); вместо него можно передать словарь `connection`. Оба способа не зависят от `auth`.
+У `onec_server.managed`, `onec_server.enabled`, `onec_server.disabled` и `onec_rule.managed` используйте **либо** `server` с UUID, **либо** пару `agent_host` и `agent_port`. Имя агента сравнивается без учёта регистра, без DNS-резолвинга и догадок о коротком имени. Порт — целое число 1–65535. Ноль или несколько совпадений, неполные данные инвентаризации, смешение способов — отказ до записи. Если указать только `agent_port`, именем агента станет `name` состояния. При явном `agent_host` или UUID имя состояния — метка. Результат поиска фиксируется как UUID до конца операции. Неявно найденные UUID видны в комментарии успешного state. Параметр `profile` выбирает [профиль minion](README.md); вместо него можно передать словарь `connection`. Оба способа не зависят от `auth`.
 
 ```yaml
 worker-limits:
   onec_server.managed:
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - profile: primary
     - agent_host: srv-1c-01
     - agent_port: 1540
@@ -48,7 +51,7 @@ worker-limits:
 | `RAC_SERVICE_CONNECTION`, `RAC_NOT_FOUND`, `RAC_CONFLICT` | Заново прочитать фактическое состояние и UUID |
 | `RAC_TIMEOUT`, `RAC_OUTPUT_LIMIT`, `RAC_DECODE` | Проверить реальный результат операции до повтора; проверить лимиты и кодировку |
 
-При bootstrap второе чтение с реквизитами разрешено только после распознанной ошибки аутентификации. При недоступности RAS, переполнении вывода и тайм-ауте попытка входа не выполняется. После ошибки **записи** сверка состояния может заменить исходную ошибку результатом подтверждения либо ошибкой неопределённого исхода. Не запускайте автоматические повторы записи.
+При bootstrap второе чтение с реквизитами разрешено только после распознанной ошибки аутентификации. При недоступности RAS, переполнении вывода и тайм-ауте попытка входа не выполняется. При явном отказе в записи совпадение при чтении не доказывает успех: изменение мог внести другой оператор. При потере ответа проверьте фактический результат и UUID цели. Не запускайте автоматические повторы записи.
 
 ## Проверка ответов RAC
 
@@ -69,24 +72,34 @@ onec:
       user: cluster-admin
     cluster_ops:
       user: ops
+    agent_ops:
+      user: ops
+    cluster_reader:
+      user: inventory
+    cluster_admin:
+      user: cluster-operator
+    sql_erp:
+      user: erp_login
     db_login:
       user: onec_db
 ```
+
+`agent_ops` и `cluster_ops` — разные записи для одноимённых администраторов агента и кластера. `cluster_reader` и `cluster_admin` — отдельные реквизиты для инвентаризации и управления, `sql_erp` — для SQL Server. Имена ссылок не назначают права. Для примеров с `--local` подготовьте эти записи в локальном Pillar.
 
 Если существующая регистрация проверяется по `db_credential`, достаточно поля `user` этого профиля: пароль СУБД нужен только для создания регистрации. При этом проверка подлинности администратора 1С остаётся отдельной. Реквизиты не включаются в `changes`. **RAC получает пароль через argv дочернего процесса**, он может быть виден администраторам, аудиту и через список процессов. Ограничивайте доступ к узлу, Salt и журналам. Windows требует отдельной приёмки.
 
 ## Администраторы
 
-В `scope=agent` не указывайте кластер. В `scope=cluster` передайте UUID для execution. Для state допускается автоматический выбор единственного кластера. `capabilities` описывает локальный RAC, поэтому принимает область без UUID; это не проверка прав и не гарантия поддержки агентом.
+Ниже — независимые примеры, не последовательность действий. Для `info` и проверки пароля `ops` запись уже должна существовать. В `scope=agent` не указывайте кластер. В `scope=cluster` передайте UUID для execution. Для state допускается автоматический выбор единственного кластера. `capabilities` описывает локальный RAC, поэтому принимает область без UUID; это не проверка прав и не гарантия поддержки агентом.
 
 ```bash
-salt-call --local onec_admin.capabilities scope=agent
-salt-call --local onec_admin.list scope=agent auth=agent_admin
-salt-call --local onec_admin.info scope=agent name=ops auth=agent_admin
-salt-call --local onec_admin.exists scope=agent name=ops auth=agent_admin
-salt-call --local onec_admin.verify scope=agent auth=ops_login
-salt-call --local onec_admin.ensure scope=agent name=ops auth=agent_admin credential=ops_login test=True
-salt-call --local onec_admin.remove scope=agent name=ops auth=agent_admin test=True
+salt-call --local onec_admin.capabilities profile=primary scope=agent
+salt-call --local onec_admin.list profile=primary scope=agent auth=agent_root
+salt-call --local onec_admin.info profile=primary scope=agent name=ops auth=agent_root
+salt-call --local onec_admin.exists profile=primary scope=agent name=ops auth=agent_root
+salt-call --local onec_admin.verify profile=primary scope=agent auth=agent_ops
+salt-call --local onec_admin.ensure profile=primary scope=agent name=ops auth=agent_root credential=agent_ops test=True
+salt-call --local onec_admin.remove profile=primary scope=agent name=ops auth=agent_root test=True
 ```
 
 `info` при отсутствии выдаёт `ADMIN_NOT_FOUND`. Для логической проверки используйте `exists`: ошибка чтения или неоднозначное имя — не `False`. `verify` проверяет парольный доступ к защищённому списку: сначала должен быть отказ без реквизитов, затем успешное чтение с указанным `auth` и подтверждение записи. Явный отказ в авторизации даёт `False`; доступный без пароля список и сбой связи — ошибки. Это не проверка прав записи или входа через ОС. Не используйте в цикле подбора или частого опроса: возможна блокировка учётной записи.
@@ -96,6 +109,7 @@ salt-call --local onec_admin.remove scope=agent name=ops auth=agent_admin test=T
 ```yaml
 agent-admin:
   onec_admin.present:
+    - profile: primary
     - scope: agent
     - credential: agent_root
     - auth: agent_root
@@ -105,6 +119,8 @@ agent-admin:
 ```yaml
 cluster-admin:
   onec_admin.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - scope: cluster
     - credential: cluster_root
     - auth: cluster_root
@@ -114,6 +130,7 @@ cluster-admin:
 ```yaml
 ops:
   onec_admin.present:
+    - profile: primary
     - scope: cluster
     - cluster: abcdef01-1234-4321-8123-123456789abc
     - credential: cluster_ops
@@ -131,9 +148,10 @@ ops:
 ```yaml
 ops:
   onec_admin.present:
+    - profile: primary
     - scope: agent
-    - auth: agent_admin
-    - credential: ops_login
+    - auth: agent_root
+    - credential: agent_ops
     - os_user: local_operator
     - auth_methods: [pwd, os]
 ```
@@ -145,6 +163,7 @@ RAC получает `--auth=pwd,os`, но может возвращать `pwd|
 ```yaml
 cluster-settings:
   onec_cluster.managed:
+    - profile: primary
     - cluster: abcdef01-1234-4321-8123-123456789abc
     - agent_auth: agent_root
     - settings:
@@ -153,6 +172,7 @@ cluster-settings:
 
 worker-settings:
   onec_server.managed:
+    - profile: primary
     - cluster: abcdef01-1234-4321-8123-123456789abc
     - server: abcdef01-1234-4321-8123-123456789abd
     - auth: cluster_root
@@ -163,13 +183,14 @@ worker-settings:
 
 Оба состояния меняют только существующие объекты. Имя кластера задаётся в `settings.name`, а не в имени состояния. Для прямого вызова используйте `onec_cluster.update` с `cluster`, `settings` и при необходимости `agent_auth`; для `onec_server.update` — `cluster`, `server`, `settings` и при необходимости `auth` администратора кластера.
 
-Модуль поддерживает подмножество параметров RAC, в том числе один диапазон `port_range: "1560:1591"` для сервера. Неизвестные ключи, изменение роли сервера и изменение `lifetime_limit` отклоняются. Перед записью нужна версия объекта, после неё сверяются UUID и управляемые поля. На RAC без поддержки версий пробный план с `RAC_VERSION_REQUIRED` не разрешает запись. См. [проверку версии объекта](docs/resources.md#проверка-версии-объекта-перед-изменением).
+Модуль поддерживает подмножество параметров RAC, в том числе один диапазон `port_range: "1560:1591"` для сервера. Неизвестные ключи, изменение роли сервера и изменение `lifetime_limit` отклоняются. Для изменения с `write_policy: strict` нужна версия объекта. Политика `auto` по умолчанию использует доступную версию. Только при явном отказе от `--get-data-version` на первом чтении, совпадении RAC и агента 8.3.27.1559 на Linux и без `expected_data_version` она допускает [ограниченные изменения без версии](docs/resources.md#обновления-на-linux-83271559-без-версии) при исключительном администрировании. После записи сверяются UUID и управляемые поля. На RAC без поддержки версий пробный план с `RAC_VERSION_REQUIRED` не разрешает запись. См. [проверку версии объекта](docs/resources.md#проверка-версии-объекта-перед-изменением).
 
 ## PostgreSQL и информационные базы
 
 ```yaml
 Accounting:
   onec_infobase.present:
+    - profile: primary
     - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_root
     - db_server: 127.0.0.1
@@ -184,7 +205,7 @@ Accounting:
 
 `create_database: false` (по умолчанию) регистрирует существующую БД. `create_database: true` добавляет `--create-database` только при отсутствии регистрации. `locale` используется только при создании. Меняются только явно заданные `descr`, `sessions_deny`, `scheduled_jobs_deny`, `license_distribution`. У `license_distribution` значения `true` и `false` соответствуют `allow` и `deny` независимо от `create_database`. Не указывайте ключ, если выдачей лицензий не надо управлять. Регистр имени сервера и СУБД при сравнении игнорируется. Несовпадение сервера, СУБД, имени БД или явно указанного пользователя — отказ, а не перепривязка. На RAC 8.5.1.1423 при создании не задавайте `sessions_deny`: этот ключ поддерживается у `update`, но не у `create`.
 
-После единственного `create`, в том числе при тайм-ауте, модуль сверяет регистрацию и её параметры. Первая проверка — сразу, дополнительные паузы по умолчанию — 1 и 3 секунды (`verify_delays`). `reconciled_after_error` означает подтверждение после ошибки, а не повтор команды. UUID ответа `infobase create` сверяется с UUID в списке регистраций. При `RAC_IDENTITY_CONFLICT` не пытайтесь автоматически удалять или перепривязывать ИБ. Если успешный вызов не вернул UUID, подтверждение по регистрации, параметрам подключения и управляемым свойствам отмечается `reconciled_without_uuid`; оно не доказывает авторство создания. При неразбираемом непустом подтверждении — `RAC_UNCONFIRMED`, проверьте результат вручную. Это не проверка клиентского входа в 1С. Если результат не подтверждён, проверьте RAC и `pg_database` до следующего запуска: следующий apply — отдельная операция, постоянного журнала неопределённых записей нет. Не запускайте конкурирующие создания. При ошибке загрузки audio проверьте `ldd audio.so` и зависимость libopenal1.
+После единственного `create`, в том числе при тайм-ауте, модуль сверяет регистрацию и её параметры. Первая проверка — сразу, дополнительные паузы по умолчанию — 1 и 3 секунды (`verify_delays`). `reconciled_after_error` означает подтверждение после потери ответа, а не повтор команды. Начиная с rc7, при изменении описания в `changes` попадает только `descr: {changed: true}`, без старого и нового значений. Не помещайте секреты в `descr`: текст может быть виден в SLS, аргументах задания Salt, выводе `onec_infobase.info` и журналах аудита. UUID ответа `infobase create` сверяется с UUID в списке регистраций. При `RAC_IDENTITY_CONFLICT` не пытайтесь автоматически удалять или перепривязывать ИБ. Если успешный вызов не вернул UUID, подтверждение по регистрации, параметрам подключения и управляемым свойствам отмечается `reconciled_without_uuid`; оно не доказывает авторство создания. При неразбираемом непустом подтверждении — `RAC_UNCONFIRMED`, проверьте результат вручную. Это не проверка клиентского входа в 1С. Если результат не подтверждён, проверьте RAC и `pg_database` до следующего запуска: следующий apply — отдельная операция, постоянного журнала неопределённых записей нет. Не запускайте конкурирующие создания. При ошибке загрузки audio проверьте `ldd audio.so` и зависимость libopenal1.
 
 Для `onec_infobase.absent` укажите `name` и `infobase` (UUID), при необходимости `auth`. Рекомендуется явно закрепить `cluster`; для execution-функции `onec_infobase.unregister` он обязателен. Перед снятием регистрации проверьте резервную копию и обеспечьте окно обслуживания. Модуль [проверяет активность](docs/resources.md#защита-снятия-регистрации) даже в пробном режиме, не завершает сеансы и не передаёт `--drop-database` или `--clear-database`. Это снятие регистрации, не резервное копирование. После неопределённого результата `drop` список перечитывается без повтора записи. Успех требует отсутствия и старого UUID, и одноимённой замены.
 
@@ -193,6 +214,7 @@ Accounting:
 ```yaml
 worker-rules:
   onec_rule.managed:
+    - profile: primary
     - cluster: abcdef01-1234-4321-8123-123456789abc
     - server: abcdef01-1234-4321-8123-123456789abd
     - auth: cluster_root
@@ -206,23 +228,23 @@ worker-rules:
           rule_type: auto
 ```
 
-Для прямого вызова `onec_rule.reconcile` передайте `cluster`, `server` и `rules`. Список упорядочен с позиции 0. Идентичные желаемые правила запрещены. Сопоставление по параметрам, а не по позиции. При перемещении сохраняется UUID и явно передаётся приоритет. Изменение состава параметров может требовать вставки и удаления. `prune: false` запрещает весь план с удалениями. `prune: true` означает владение **всем списком** сервера; пустой список запросит удаление всех ТНФ этого сервера. Лишние записи удаляются с конца по UUID. Перед каждой записью используется версия, после сверяется весь список. Единственное исключение для ТНФ — [экспериментальный режим 8.5.1.1423](docs/legacy-rules.md), выключенный по умолчанию. Несколько изменений не атомарны, при конфликте остановка без автоматического отката. На стенде проверен `connection`, не все разновидности `service`.
+Для прямого вызова `onec_rule.reconcile` передайте `cluster`, `server` и `rules`. Список упорядочен с позиции 0. Идентичные желаемые правила запрещены. Сопоставление по параметрам, а не по позиции. При перемещении сохраняется UUID и явно передаётся приоритет. Изменение состава параметров может требовать вставки и удаления. `prune: false` запрещает весь план с удалениями. `prune: true` означает владение **всем списком** сервера; пустой список запросит удаление всех ТНФ этого сервера. Лишние записи удаляются с конца по UUID. По умолчанию план и запись требуют версию списка; после каждой правки сверяется весь список. `write_policy: auto` на ТНФ не действует. [Экспериментальный режим](docs/legacy-rules.md) требует явного `allow_unversioned: true`, отказа RAC от флага версии и одинаковой сборки RAC и агента: 8.5.1.1423 или 8.3.27.1559 (для последней RAC только на Linux). Только для изолированного стенда с исключительным управлением. В старом формате задайте `object_type: LicenseService` или `object_type: ''`; приведённый выше `object_variant: connection` не подходит. Несколько изменений не атомарны, при конфликте остановка без автоматического отката. На стенде проверен `connection`, не все разновидности `service`.
 
 Активация не является частью state: `onec_rule.apply` принимает `cluster`, такой же UUID в `confirm`, `auth` и `mode=partial` или `full`. Действует на весь кластер, включая чужие ожидающие изменения. `submitted` подтверждает выполнение вызова, не состояние каждого сервера. До активации проверьте изменения во всём кластере: `onec_rule.pending` показывает лишь видимые неактивные записи выбранного сервера. После активации на современном RAC сверьте UUID и `active` через `onec_rule.list`. При старом формате `pending` недоступен, активацию проверяйте независимо.
 
 ## Execution и тесты
 
-Ниже — только чтение. В переменные `C`, `S`, `IB` подставьте проверенные UUID кластера, рабочего сервера и ИБ на одном RAS.
+Ниже — только чтение. В переменные `C`, `S`, `IB` подставьте проверенные UUID кластера, рабочего сервера и ИБ на одном RAS профиля `primary`.
 
 ```bash
-salt-call onec_cluster.list
-salt-call onec_admin.list scope=agent auth=agent_root
-salt-call onec_admin.list scope=cluster cluster="$C" auth=cluster_root
-salt-call onec_server.list cluster="$C" auth=cluster_root
-salt-call onec_rule.list cluster="$C" server="$S" auth=cluster_root
-salt-call onec_infobase.list cluster="$C" auth=cluster_root
-salt-call onec_infobase.info cluster="$C" infobase="$IB" auth=cluster_root
-salt-call onec_session.list cluster="$C" infobase="$IB" auth=cluster_root
+salt-call onec_cluster.list profile=primary
+salt-call onec_admin.list profile=primary scope=agent auth=agent_root
+salt-call onec_admin.list profile=primary scope=cluster cluster="$C" auth=cluster_root
+salt-call onec_server.list profile=primary cluster="$C" auth=cluster_root
+salt-call onec_rule.list profile=primary cluster="$C" server="$S" auth=cluster_root
+salt-call onec_infobase.list profile=primary cluster="$C" auth=cluster_root
+salt-call onec_infobase.info profile=primary cluster="$C" infobase="$IB" auth=cluster_root
+salt-call onec_session.list profile=primary cluster="$C" infobase="$IB" auth=cluster_root
 ```
 
 `onec_session.terminate` требует `cluster`, `session` и `confirm`, равный UUID сеанса. Действует немедленно, без пробного режима. Нужны успешный ответ команды и отсутствие сеанса в повторном списке: выход пользователя после ошибки не подтверждает успех. Служебные и неопознанные сеансы защищены, массового отключения нет. См. [проверки сеансов](docs/runtime.md#сеансы). Отдельного state нет. У execution-функций с параметром `test` по умолчанию действует `test=True`. Через state режим определяет Salt. Не используйте `module.run` как замену state для разовых действий.

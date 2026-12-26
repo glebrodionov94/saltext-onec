@@ -2,19 +2,19 @@
 
 from collections.abc import Mapping
 
-from .transport import SettingsError
+from .errors import InvocationError
 
 
 def options(data):
     if not isinstance(data, Mapping):
-        raise SettingsError("INPUT_INVALID: expected a mapping")
+        raise InvocationError("INPUT_INVALID: expected a mapping")
     out = {}
     for key, value in data.items():
         if not isinstance(key, str) or not key:
-            raise SettingsError("INPUT_INVALID: invalid option name")
+            raise InvocationError("INPUT_INVALID: invalid option name")
         rac = key.replace("_", "-")
         if rac in out:
-            raise SettingsError("INPUT_CONFLICT: repeated option after normalization")
+            raise InvocationError("INPUT_CONFLICT: repeated option after normalization")
         out[rac] = value
     return out
 

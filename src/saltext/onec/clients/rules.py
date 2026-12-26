@@ -3,6 +3,7 @@
 import re
 import sys
 
+from saltext.onec.utils.errors import is_refusal
 from saltext.onec.utils.parser import _blocks
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import created_id as _created_id
@@ -409,18 +410,7 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
         except _Failed as exc:
             code = str(exc).partition(":")[0]
             # A matching concurrent change cannot confirm an explicitly rejected edit.
-            if code in {
-                "RAC_AUTH",
-                "RAC_AUTH_AGENT",
-                "RAC_AUTH_CLUSTER",
-                "RAC_ACCESS_DENIED",
-                "RAC_CONFLICT",
-                "RAC_LICENSE_REQUIRED",
-                "RAC_NOT_FOUND",
-                "RAC_UNSUPPORTED",
-                "RAC_VERSION_REQUIRED",
-                "RAC_SERVICE_CONNECTION",
-            }:
+            if is_refusal(exc):
                 detail = (
                     warning if verified or plain else "RAC rejected the rule change"
                 )

@@ -2,12 +2,13 @@
 
 import re
 
+from saltext.onec.utils.errors import is_refusal
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import VersionConflict, VersionFlagUnsupported
-from saltext.onec.utils.validation import _text
+from saltext.onec.utils.validation import _text, input_id
 
 
 def _pick(rows, keys):
@@ -15,7 +16,7 @@ def _pick(rows, keys):
 
 
 def _cluster(cluster):
-    return "--cluster=" + _id(cluster)
+    return "--cluster=" + input_id(cluster)
 
 
 def _version(v):
@@ -28,7 +29,9 @@ def _remove_once(client, args):
     """Return uncertainty metadata. Caller must independently verify absence."""
     try:
         client.run(args)
-    except _Failed:
+    except _Failed as exc:
+        if is_refusal(exc):
+            raise
         return {"reconciled_after_error": True}
     return {}
 
@@ -88,8 +91,9 @@ def _verified_change(client, args, read, desired):
         except (_Failed, _Invalid):
             raise conflict from None
         raise
-    except _Failed:
-        pass
+    except _Failed as exc:
+        if is_refusal(exc):
+            raise
     if _diff(read(), desired):
         raise _Failed("Update not confirmed")
 

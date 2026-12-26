@@ -18,6 +18,14 @@ def _client(profile):
     return _Client(__opts__, __pillar__, profile)
 
 
+def _public_changes(changes):
+    """Never include free-form descriptions in preview, changes or Salt logs."""
+    result = _public(changes)
+    if "descr" in result:
+        result["descr"] = {"changed": True}
+    return result
+
+
 def list_(cluster, auth=None, profile=None, connection=None):
     """List infobases registered in a cluster.
 
@@ -107,6 +115,7 @@ def ensure(
     default DBMS is PostgreSQL. Existing registrations cannot be repointed.
 
     Returns creation details, property changes or ``{}`` if unchanged.
+    Description changes are indicated without returning either value.
     ``test=True`` only plans. Database creation requires
     ``create_database=True``. After an uncertain result, check both RAC and the
     database before retrying; ``verify_delays`` controls read retries only.
@@ -131,7 +140,7 @@ def ensure(
         args = locals().copy()
         args.pop("profile")
         args.pop("connection")
-        return _public(_ib.infobase_present(_client(profile), **args))
+        return _public_changes(_ib.infobase_present(_client(profile), **args))
 
 
 def update(
@@ -156,7 +165,8 @@ def update(
     ``descr``. ``auth`` names a cluster credential in Pillar. Optionally pin the
     ``infobase`` UUID and ``expected_data_version`` from ``onec_infobase.info``.
 
-    Returns old and new values or ``{}`` if unchanged. Preview with
+    Returns a diff or ``{}`` if unchanged. The ``descr`` diff contains
+    only a ``changed`` flag, never either description. Preview with
     ``test=True`` before restricting sessions or jobs.
 
     ``write_policy`` defaults to ``auto`` and uses the object version when
@@ -179,7 +189,7 @@ def update(
         args = locals().copy()
         args.pop("profile")
         args.pop("connection")
-        return _public(_ib.update(_client(profile), **args))
+        return _public_changes(_ib.update(_client(profile), **args))
 
 
 def unregister(

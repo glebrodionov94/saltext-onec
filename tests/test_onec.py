@@ -161,7 +161,7 @@ class TestOnec(unittest.TestCase):
             ):
                 with (
                     self.subTest(settings=settings),
-                    self.assertRaises(transport.SettingsError),
+                    self.assertRaises(transport.InvocationError),
                 ):
                     onec_cluster.update(ID, settings=settings, test=False)
             run.assert_not_called()

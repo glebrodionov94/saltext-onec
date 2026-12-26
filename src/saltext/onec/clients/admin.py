@@ -1,5 +1,6 @@
 """Internal RAC admin operations; client is bound by the caller."""
 
+from saltext.onec.utils.errors import is_refusal
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.validation import _test, _text
@@ -24,7 +25,10 @@ def _admins(client, cluster, ref, *, allow_plain=False):
         if (
             row.get("scope", scope) != scope
             or ("cluster" in row and (cluster is None or row["cluster"] != cluster))
-            or ("read-only" in row and row["read-only"] not in ("yes", "no"))
+            or any(
+                key in row and row[key] not in ("yes", "no")
+                for key in ("read-only", "password-auth-from-localhost-only")
+            )
             or ("auth" in row and not _methods(row))
         ):
             raise _Invalid("ADMIN_SCHEMA: inconsistent administrator inventory")
@@ -220,7 +224,9 @@ def admin_present(
     if not test:
         try:
             client.run(args)
-        except _Failed:
+        except _Failed as exc:
+            if is_refusal(exc):
+                raise
             changes["reconciled_after_error"] = True
         after, found = _readback(client, cluster, ref if rows else credential, name)
         if not matches(found, created=True) or _peers(after, name) != _peers(

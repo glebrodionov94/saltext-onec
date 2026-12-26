@@ -4,8 +4,8 @@ import os
 
 from saltext.onec.utils import capabilities as _capabilities
 from saltext.onec.utils import discovery as _discovery
+from saltext.onec.utils.errors import InvocationError as _Invalid
 from saltext.onec.utils.transport import CommandError as _CommandError
-from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.transport import connection as _connection
 from saltext.onec.utils.transport import run as _execute
@@ -31,7 +31,12 @@ def versions():
 
         salt-call --local onec.versions
     """
-    return _discovery.scan(_discovery.roots(), windows=os.name == "nt")
+    try:
+        return _discovery.scan(_discovery.roots(), windows=os.name == "nt")
+    except OSError:
+        raise _CommandError(
+            "PLATFORM_IO: unable to inspect installation directories"
+        ) from None
 
 
 def tools(profile=None, connection=None):

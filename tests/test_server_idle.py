@@ -7,6 +7,7 @@ import pytest
 from saltext.onec.clients import rac, servers
 from saltext.onec.modules import onec_server as api
 from saltext.onec.states import onec_server as state
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 C = "abcdef01-1234-4321-8123-123456789abc"
@@ -155,7 +156,7 @@ def test_busy_and_timeout_no_write(fake, fn, dry):
     ],
 )
 def test_invalid_wait_before_io(fake, args):
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError if "wait_idle" in args else SettingsError):
         api.remove(C, S, S, test=False, **args)
     fake.cli.assert_not_called()
 

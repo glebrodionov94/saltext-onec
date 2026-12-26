@@ -11,26 +11,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-try:
-    from salt.exceptions import CommandExecutionError as _SaltError
-except ModuleNotFoundError as exc:
-    if exc.name != "salt":
-        raise
-
-    class _SaltError(Exception):
-        """Permit pure unit tests in an environment without Salt."""
-
-
-class SettingsError(_SaltError, ValueError):
-    """Only use static diagnostic messages; never expose argument values."""
-
-
-class VersionConflict(SettingsError):
-    """Explicit RAC precondition refusal, not an ambiguous transport failure."""
-
-
-class CommandError(_SaltError, RuntimeError):
-    """Safe CLI diagnostic."""
+from .errors import (
+    CommandError,
+    InvocationError,
+    SettingsError,
+    VersionConflict,
+    VersionFlagUnsupported,
+)
+from .errors import ExportDirectoryRequired as ExportDirectoryRequired
 
 
 @dataclass(frozen=True)
@@ -77,7 +65,7 @@ def _named(cfg, profile):
             )
         profile = next(iter(profiles))
     if not isinstance(profile, str) or profile not in profiles:
-        raise SettingsError("PROFILE_UNKNOWN: no such profile")
+        raise InvocationError("PROFILE_UNKNOWN: no such profile")
     entry = profiles[profile]
     if not isinstance(entry, Mapping) or not {"bin_dir", "ras"} <= entry.keys():
         raise SettingsError("PROFILE_INVALID: explicit bin_dir and ras required")
@@ -128,6 +116,30 @@ class _Selection:
         return self.resolved
 
 
+def _limits(cfg, error):
+    timeout = cfg.get("timeout", 60)
+    if (
+        type(timeout) not in (int, float)
+        or not 0 < timeout <= 86400
+        or not math.isfinite(timeout)
+    ):
+        raise error("PROFILE_INVALID: timeout must be positive and at most 86400s")
+    enc = cfg.get("encoding", "utf-8-sig")
+    if enc not in ("cp1251", "cp866", "utf-8", "utf-8-sig"):
+        raise error("PROFILE_INVALID: unsupported encoding")
+    ras = cfg.get("ras", "localhost:1545")
+    if (
+        not isinstance(ras, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}", ras)
+        or not 1 <= int(ras.split(":")[1]) <= 65535
+    ):
+        raise error("PROFILE_INVALID: expected RAS host:port")
+    limit = cfg.get("max_output_bytes", 8 * 1024 * 1024)
+    if type(limit) is not int or not 1024 <= limit <= 64 * 1024 * 1024:
+        raise error("PROFILE_INVALID: max_output_bytes outside [1024, 67108864]")
+    return ras, timeout, enc, limit
+
+
 def bind(opts, profile, connection):
     """Carry a single selection through internal Salt calls via the profile slot."""
     if connection is None:
@@ -135,9 +147,9 @@ def bind(opts, profile, connection):
             return profile
         return _Selection(None)
     if profile is not None:
-        raise SettingsError("CONNECTION_CONFLICT: use either connection or profile")
+        raise InvocationError("CONNECTION_CONFLICT: use either connection or profile")
     if not isinstance(connection, Mapping):
-        raise SettingsError("CONNECTION_INVALID: expected mapping")
+        raise InvocationError("CONNECTION_INVALID: expected mapping")
     cfg = dict(connection)
     if set(cfg) - {
         "bin_dir",
@@ -147,14 +159,19 @@ def bind(opts, profile, connection):
         "timeout",
         "max_output_bytes",
     }:
-        raise SettingsError("CONNECTION_INVALID: unsupported key")
+        raise InvocationError("CONNECTION_INVALID: unsupported key")
     if "platform_version" in cfg and "bin_dir" in cfg:
-        raise SettingsError(
+        raise InvocationError(
             "CONNECTION_CONFLICT: use either platform_version or bin_dir"
         )
     for key in ("bin_dir", "platform_version"):
         if key in cfg and (not isinstance(cfg[key], str) or not cfg[key]):
-            raise SettingsError("CONNECTION_INVALID: nonempty selector required")
+            raise InvocationError("CONNECTION_INVALID: nonempty selector required")
+    from .discovery import VERSION
+
+    if "platform_version" in cfg and not VERSION.fullmatch(cfg["platform_version"]):
+        raise InvocationError("PLATFORM_INVALID: expected an exact version")
+    _limits(cfg, InvocationError)
     return _Selection(cfg)
 
 
@@ -186,21 +203,10 @@ def _configured(cfg, profile):
     if "profiles" in cfg or "default_profile" in cfg:
         cfg = _named(cfg, profile)
     elif profile is not None:
-        raise SettingsError("PROFILE_UNKNOWN: no profiles configured")
+        raise InvocationError("PROFILE_UNKNOWN: no profiles configured")
     if set(cfg) - {"bin_dir", "ras", "timeout", "encoding", "max_output_bytes"}:
         raise SettingsError("PROFILE_INVALID: unsupported key")
-    timeout = cfg.get("timeout", 60)
-    if (
-        type(timeout) not in (int, float)
-        or not 0 < timeout <= 86400
-        or not math.isfinite(timeout)
-    ):
-        raise SettingsError(
-            "PROFILE_INVALID: timeout must be positive and at most 86400s"
-        )
-    enc = cfg.get("encoding", "utf-8-sig")
-    if enc not in ("cp1251", "cp866", "utf-8", "utf-8-sig"):
-        raise SettingsError("PROFILE_INVALID: unsupported encoding")
+    ras, timeout, enc, limit = _limits(cfg, SettingsError)
     path = cfg.get("bin_dir", "")
     if (
         not isinstance(path, str)
@@ -210,27 +216,7 @@ def _configured(cfg, profile):
         or (Path(path).drive and not re.fullmatch("[a-zA-Z]:", Path(path).drive))
     ):
         raise SettingsError("PROFILE_INVALID: absolute local bin_dir required")
-    ras = cfg.get("ras", "localhost:1545")
-    if (
-        not isinstance(ras, str)
-        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*:[0-9]{1,5}", ras)
-        or not 1 <= int(ras.split(":")[1]) <= 65535
-    ):
-        raise SettingsError("PROFILE_INVALID: expected RAS host:port")
-    limit = cfg.get("max_output_bytes", 8 * 1024 * 1024)
-    if type(limit) is not int or not 1024 <= limit <= 64 * 1024 * 1024:
-        raise SettingsError(
-            "PROFILE_INVALID: max_output_bytes outside [1024, 67108864]"
-        )
     return Connection(Path(path), ras, timeout, enc, limit)
-
-
-class ExportDirectoryRequired(CommandError):
-    """The platform appended the inventory filename to the requested --out."""
-
-
-class VersionFlagUnsupported(CommandError):
-    """The local CLI did not recognize the read-only version switch."""
 
 
 def _failure(tool, text):
@@ -438,12 +424,10 @@ def run(conn, tool, args):
             raise CommandError("RAC_STDERR: unexpected diagnostics; output not trusted")
         return out.decode(conn.encoding)
     except subprocess.TimeoutExpired:
-        raise CommandError(
-            tag + "_TIMEOUT: verify state before another operation"
-        ) from None
+        failure = tag + "_TIMEOUT: verify state before another operation"
     except UnicodeError:
-        raise CommandError(tag + "_DECODE: check configured encoding") from None
+        failure = tag + "_DECODE: check configured encoding"
     except (OSError, subprocess.SubprocessError):
-        raise CommandError(
-            tag + "_IO: cannot execute tool or read its output"
-        ) from None
+        failure = tag + "_IO: cannot execute tool or read its output"
+    # Raising outside the handler avoids retaining TimeoutExpired.cmd and raw bytes.
+    raise CommandError(failure)

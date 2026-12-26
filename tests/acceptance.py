@@ -1,10 +1,13 @@
-"""Linux only: run with the wheel installed beside salt-call, as a non-root user."""
+"""Run with Salt Python and the installed wheel in a private Linux network.
+
+Set ONEC_HOST_NETNS to the original network namespace inode BEFORE isolation.
+"""
 
 import ast
 import json
 import os
-import runpy
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,14 +18,150 @@ VERSION = "8.3.25.1234"
 ENDPOINT = "fixture.invalid:2545"
 TIMEOUT = 17
 UID = "abcdef02-1234-4321-8123-123456789abc"
+SOURCE = "abcdef00-1234-4321-8123-123456789abc"
+CONNECTION = json.dumps(
+    {"platform_version": VERSION, "ras": ENDPOINT, "timeout": TIMEOUT}
+)
+
+
+def isolated():
+    if not __debug__ or sys.platform != "linux" or not os.getuid() or not os.geteuid():
+        raise SystemExit("Run unprivileged on Linux with assertions enabled")
+    host = int(os.environ.get("ONEC_HOST_NETNS", "0"))
+    if (
+        host <= 0
+        or host == os.stat("/proc/self/ns/net").st_ino
+        or socket.if_nameindex() != [(1, "lo")]
+    ):
+        raise SystemExit("Require PrivateNetwork and original ONEC_HOST_NETNS")
+    os.umask(0o077)
+
+
+def environment(root):
+    return {
+        "HOME": str(root),
+        "TMPDIR": str(root),
+        "PATH": os.defpath,
+        "LANG": "C.UTF-8",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "ONEC_HOST_NETNS": os.environ["ONEC_HOST_NETNS"],
+    }
+
+
+def wheel_environment(root):
+    env = environment(root)
+    if os.environ.get("PYTHONPATH"):
+        # One absolute private wheel site, not a checkout or a search list.
+        site = Path(os.environ["PYTHONPATH"]).resolve(strict=True)
+        assert len(list(site.glob("saltext_onec-*.dist-info"))) == 1
+        env["PYTHONPATH"] = str(site)
+    return env
+
+
+def config(root, suite):
+    cfg = {
+        "id": "onec-test",
+        "root_dir": str(root),
+        "file_client": "local",
+        "minion_id_caching": False,
+        "file_roots": {"base": [str(root / "sls")]},
+        "pillar_roots": {"base": [str(root / "pillar")]},
+    }
+    for key in (
+        "cachedir",
+        "pki_dir",
+        "sock_dir",
+        "log_file",
+        "pidfile",
+        "extension_modules",
+    ):
+        cfg[key] = str(root / key)
+    if suite == "demo":
+        cfg["onec"] = {"bin_dir": str(root / "bin")}
+    elif suite == "batch":
+        cfg["log_level_logfile"] = "debug"
+    else:
+        assert suite == "upgrade"
+    return cfg
+
+
+def prepare(root, suite, python=sys.executable):
+    isolated()
+    for directory in ("conf", "sls", "bin", "pillar"):
+        (root / directory).mkdir()
+    (root / "conf/minion").write_text(json.dumps(config(root, suite)))
+    return [python, str(Path(__file__).resolve()), "--fixture-salt-call", suite]
+
+
+def allowed(suite):
+    # Never turn documentation, contract lines or caller-supplied flags into CLI actions.
+    listings = {("sys.list_functions", "onec*"), ("sys.list_state_functions", "onec*")}
+    if suite == "upgrade":
+        return listings
+    actions = set()
+    fixtures = ("demo", "direct") if suite == "demo" else ("batch",)
+    for sls in fixtures:
+        actions.add(("state.show_sls", sls))
+        for dry in (True, False):
+            actions.add(("state.apply", sls, f"test={dry}"))
+    if suite == "batch":
+        return actions | {("onec_cluster.info", "cluster=" + SOURCE)}
+    assert suite == "demo"
+    return (
+        listings
+        | actions
+        | {
+            ("sys.doc", "onec*"),
+            ("sys.state_doc", "onec*"),
+            ("sys.argspec", "onec*"),
+            ("onec_health.writer_status",),
+            ("onec_cluster.list", "profile=missing"),
+            ("onec_server.list", "cluster=broken"),
+            ("onec_server.list", "cluster=abcdef01-1234-4321-8123-123456789abc"),
+            ("onec_cluster.list", "connection=" + CONNECTION),
+        }
+    )
+
+
+def demo_rac(inline):
+    script = (FIX / "rac").read_text()
+    if inline:
+        script = script.replace("localhost:1545", ENDPOINT)
+        script = script.replace("abcdef01-1234-4321-8123-123456789abc", UID)
+    return script
 
 
 def fixture_salt_call():
+    isolated()
+    root = Path.cwd()
+    suite, *args = sys.argv[2:]
+    assert tuple(args) in allowed(suite)
+    assert root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o077
+    assert root == Path(os.environ["HOME"])
+    for sub in ("conf", "conf/minion", "sls", "pillar"):
+        assert (root / sub).resolve(strict=True) == root / sub
+    assert json.loads((root / "conf/minion").read_text()) == config(root, suite)
+    if args[0] in ("state.apply", "state.show_sls"):
+        sls = root / "sls" / (args[1] + ".sls")
+        assert sls.resolve(strict=True) == sls
+        if suite == "batch":
+            from acceptance_requisites import batch_sls
+
+            assert sls.read_text() == batch_sls()
+        else:
+            expected = "Лаборатория:\n  onec_cluster.managed:\n    - settings:\n        name: Лаборатория\n"
+            if args[1] == "direct":
+                expected += "    - connection: " + CONNECTION + "\n"
+            assert sls.read_text() == expected
+
     # Install the guard before entering the real Salt CLI. Unlike sitecustomize,
     # a failed bootstrap cannot silently fall through to native discovery.
     from saltext.onec.utils import discovery, transport
 
-    root = Path.cwd()
+    if "PYTHONPATH" in os.environ:
+        site = Path(os.environ["PYTHONPATH"]).resolve(strict=True)
+        assert Path(transport.__file__).resolve().is_relative_to(site)
     discovery.roots = lambda: [root / "platform"]
 
     # This unprivileged private tree cannot be root-owned. Keep the actual
@@ -47,75 +186,66 @@ def fixture_salt_call():
     selected = root / "platform" / VERSION / "rac"
     capture = transport._capture
 
+    def check_tool(binary):
+        if suite == "upgrade" or binary not in (root / "bin/rac", selected):
+            raise AssertionError("Unexpected 1C tool path")
+        if not fixture_trusted(binary, executable=True):
+            raise AssertionError("Untrusted fixture path")
+        if suite == "batch":
+            from acceptance_requisites import batch_rac
+
+            assert binary == selected and binary.read_text() == batch_rac()
+        else:
+            assert binary.read_text() == demo_rac(binary == selected)
+
     def guard(event, args):
-        if event == "subprocess.Popen":
+        if event in ("subprocess.Popen", "os.exec", "os.posix_spawn"):
             binary = Path(os.fsdecode(args[0]))
-            if binary.name == "rac" and binary.resolve() not in (
-                root / "bin/rac",
-                selected,
-            ):
-                raise AssertionError("Refusing non-fixture RAC")
+            if binary.name in discovery.TOOLS:
+                check_tool(binary)
 
     sys.addaudithook(guard)
 
     def fixture_capture(argv, conn, tag):
-        if Path(argv[0]).resolve() not in (root / "bin/rac", selected):
-            raise AssertionError("Unexpected 1C tool path")
-        if Path(argv[0]).resolve() == selected and conn.timeout != TIMEOUT:
+        binary = Path(argv[0])
+        check_tool(binary)
+        inline = binary == selected and suite == "demo"
+        assert conn.ras == (ENDPOINT if inline else "localhost:1545")
+        if inline and conn.timeout != TIMEOUT:
             raise AssertionError("Per-call timeout not forwarded")
         return capture(argv, conn, tag)
 
     transport._capture = fixture_capture
-    del sys.argv[1]
-    runpy.run_path(shutil.which("salt-call"), run_name="__main__")
+    sys.argv = [
+        "salt-call",
+        "--local",
+        "-c",
+        str(root / "conf"),
+        "--retcode-passthrough",
+        "--out=json",
+        *args,
+    ]
+    from salt.scripts import salt_call
+
+    raise SystemExit(salt_call())
 
 
 def main():
-    if os.name != "posix" or os.getuid() == 0 or not __debug__:
-        raise SystemExit("Run unprivileged on Linux with assertions enabled")
-    os.umask(0o077)
+    isolated()
     with tempfile.TemporaryDirectory() as work:
         root = Path(work).resolve()
-        for directory in ["conf", "sls", "bin", "pillar"]:
-            (root / directory).mkdir()
+        cli = prepare(root, "demo")
+        env = wheel_environment(root)
         rac = root / "bin/rac"
-        shutil.copyfile(FIX / "rac", rac)
+        rac.write_text(demo_rac(False))
         rac.chmod(0o700)
         shutil.copyfile(FIX / "demo.sls", root / "sls/demo.sls")
-        cfg = {
-            "id": "onec-test",
-            "file_client": "local",
-            "minion_id_caching": False,
-            "file_roots": {"base": [str(root / "sls")]},
-            "pillar_roots": {"base": [str(root / "pillar")]},
-            "onec": {"bin_dir": str(root / "bin")},
-        }
-        for key in [
-            "cachedir",
-            "pki_dir",
-            "sock_dir",
-            "log_file",
-            "pidfile",
-            "extension_modules",
-        ]:
-            cfg[key] = str(root / key)
-        (root / "conf/minion").write_text(json.dumps(cfg))
-
-        cli = [
-            sys.executable,
-            str(Path(__file__).resolve()),
-            "--fixture-salt-call",
-            "--local",
-            "-c",
-            str(root / "conf"),
-            "--retcode-passthrough",
-            "--out=json",
-        ]
 
         def call(*args):
             output = subprocess.check_output(
                 [*cli, *args],
                 cwd=root,
+                env=env,
                 timeout=180,
             )
             return json.loads(output)["local"]
@@ -169,6 +299,7 @@ def main():
             check = subprocess.run(
                 [*cli, *args],
                 cwd=root,
+                env=env,
                 timeout=60,
                 capture_output=True,
                 check=False,
@@ -217,13 +348,9 @@ def main():
         decoy = root / "platform/8.3.26.1234"
         decoy.mkdir()
         shutil.copy(rac, decoy / "rac")
-        script = rac.read_text().replace("localhost:1545", ENDPOINT)
-        script = script.replace("abcdef01-1234-4321-8123-123456789abc", UID)
-        (selected / "rac").write_text(script)
+        (selected / "rac").write_text(demo_rac(True))
         (selected / "rac").chmod(0o700)
-        connection = json.dumps(
-            {"platform_version": VERSION, "ras": ENDPOINT, "timeout": TIMEOUT}
-        )
+        connection = CONNECTION
         (root / "sls/direct.sls").write_text(
             (FIX / "demo.sls").read_text() + "    - connection: " + connection + "\n"
         )
@@ -239,5 +366,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--fixture-salt-call"]:
         fixture_salt_call()
-    else:
+    elif len(sys.argv) == 1:
         main()
+    else:
+        raise SystemExit("Unexpected arguments")

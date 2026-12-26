@@ -6,6 +6,7 @@ import pytest
 
 from saltext.onec.modules import onec_rule as api
 from saltext.onec.states import onec_rule as state
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import SettingsError
 
 C = "abcdef01-1234-4321-8123-123456789abc"
@@ -74,7 +75,7 @@ def test_no_unverified_license_alias(client, reply):
     ],
 )
 def test_conflicting_selectors_before_io(client, extras):
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError if "object-type" in extras else SettingsError):
         api.reconcile(
             C, S, [{"object_type": "LicenseService", "rule_type": "always", **extras}]
         )

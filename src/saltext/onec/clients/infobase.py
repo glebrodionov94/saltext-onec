@@ -3,6 +3,7 @@
 import re
 import time
 
+from saltext.onec.utils.errors import WRITE_ERRORS, is_refusal
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import created_id as _created_id
 from saltext.onec.utils.parser import rows as _rows
@@ -28,7 +29,8 @@ from .common import (
 def _check_scope(rows, cluster_flag):
     # Cluster-scoped RAC output may omit the cluster, but may not contradict it.
     if any(
-        "cluster" in row and _cluster(row["cluster"]) != cluster_flag for row in rows
+        "cluster" in row and "--cluster=" + _id(row["cluster"]) != cluster_flag
+        for row in rows
     ):
         raise _Invalid("IB_SCOPE: response belongs to another cluster")
 
@@ -104,30 +106,12 @@ def _write_once(client, args):
                 "Create response not trusted; inspect registration and physical DB",
                 {"write_error": code},
             ) from None
-        if code in {
-            "RAC_AUTH",
-            "RAC_AUTH_CLUSTER",
-            "RAC_AUTH_AGENT",
-            "RAC_ACCESS_DENIED",
-            "RAC_CONFLICT",
-            "RAC_LICENSE_REQUIRED",
-            "RAC_NOT_FOUND",
-            "RAC_UNSUPPORTED",
-            "RAC_SERVICE_CONNECTION",
-        }:
+        if is_refusal(exc):
             raise _Failed(
                 code
                 + ": RAC rejected the request; inspect registration before retrying"
             ) from None
-        if code not in {
-            "RAC_TIMEOUT",
-            "RAC_IO",
-            "RAC_SIGNAL",
-            "RAC_DECODE",
-            "RAC_STDERR",
-            "RAC_OUTPUT_LIMIT",
-            "RAS_UNAVAILABLE",
-        }:
+        if code not in WRITE_ERRORS:
             code = "RAC_FAILED"
         return None, {"reconciled_after_error": True, "write_error": code}
 

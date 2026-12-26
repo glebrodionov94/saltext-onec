@@ -3,6 +3,7 @@
 import pytest
 
 from saltext.onec.clients import infobase, settings
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import (
     CommandError,
     SettingsError,
@@ -189,7 +190,7 @@ def test_minimal_plain_update_under_explicit_policy():
 @pytest.mark.parametrize("policy", [None, True, "", "force", "AUTO", [], "read_only"])
 def test_refuse_before_io(policy):
     c = Lab()
-    with pytest.raises(SettingsError, match="WRITE_POLICY"):
+    with pytest.raises(InvocationError, match="WRITE_POLICY"):
         change(c, policy)
     assert not c.calls
 
@@ -379,7 +380,7 @@ def test_plain_ib_is_scoped_to_postgres(dbms):
 def test_ib_read_only_no_mutation(present):
     c = Lab("infobase")
     kw = dict(name="ERP", cluster=C, descr="X", test=False, write_policy="read_only")
-    with pytest.raises(SettingsError, match="WRITE_POLICY"):
+    with pytest.raises(InvocationError, match="WRITE_POLICY"):
         if present:
             infobase.infobase_present(
                 c, **kw, db_server="db", db_name="erp", create_database=True
@@ -483,7 +484,7 @@ def test_read_only_denied_before_execution_writer_lock(private_minion):
 
     from saltext.onec.modules import onec_infobase
 
-    with pytest.raises(SettingsError, match="WRITE_POLICY"):
+    with pytest.raises(InvocationError, match="WRITE_POLICY"):
         onec_infobase.ensure(
             "ERP", C, "db", "erp", write_policy="read_only", test=False
         )

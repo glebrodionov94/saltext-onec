@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.onec.clients import admin, rac
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import (
     CommandError,
     SettingsError,
@@ -147,7 +148,9 @@ def test_real_os_method_syntax(b83, dual):
 
 @pytest.mark.parametrize("policy", ["strict", "read_only", False, None, "x"])
 def test_plain_policy_blocks(b83, policy):
-    with pytest.raises((SettingsError, VersionFlagUnsupported)):
+    with pytest.raises(
+        VersionFlagUnsupported if policy == "strict" else InvocationError
+    ):
         admin.admin_present(
             b83, "peer", "peer", auth="boss", test=False, write_policy=policy
         )

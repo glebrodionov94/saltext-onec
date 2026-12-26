@@ -2,6 +2,7 @@
 
 import base64
 
+from saltext.onec.utils.errors import is_refusal
 from saltext.onec.utils.normalization import public
 from saltext.onec.utils.parser import rows
 from saltext.onec.utils.transport import CommandError, SettingsError
@@ -81,7 +82,9 @@ def ensure(client, name, cluster, auth, test):
                 "--data-version=0000000000000000",
             ]
         )
-    except CommandError:
+    except CommandError as exc:
+        if is_refusal(exc):
+            raise
         result["reconciled_after_error"] = True
     actual, others = _get(client, flags, name)
     if not actual or others != peers:
@@ -229,7 +232,9 @@ def ensure_hash(
                 _version(expected),
             ]
         )
-    except CommandError:
+    except CommandError as exc:
+        if is_refusal(exc):
+            raise
         result["reconciled_after_error"] = True
     actual, others = _existing(client, flags, name)
     new, _, _ = _acl(client, flags, actual, category)

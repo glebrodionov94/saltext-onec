@@ -1,5 +1,6 @@
 """Versioned per-IB pending service settings; never implicitly activate."""
 
+from saltext.onec.utils.errors import WRITE_ERRORS, is_refusal
 from saltext.onec.utils.normalization import options, public
 from saltext.onec.utils.parser import canonical_id, created_id
 from saltext.onec.utils.transport import CommandError, SettingsError
@@ -112,32 +113,11 @@ class Settings:
             return self.client.run(cmd)
         except CommandError as error:
             code = str(error).partition(":")[0]
-            if code in {
-                "RAC_AUTH",
-                "RAC_AUTH_AGENT",
-                "RAC_AUTH_CLUSTER",
-                "RAC_ACCESS_DENIED",
-                "RAC_CONFLICT",
-                "RAC_LICENSE_REQUIRED",
-                "RAC_NOT_FOUND",
-                "RAC_UNSUPPORTED",
-                "RAC_VERSION_REQUIRED",
-                "RAC_VERSION_CONFLICT",
-                "RAC_SERVICE_CONNECTION",
-            }:
+            if is_refusal(error):
                 raise CommandError(
                     f"{code}: RAC rejected the service operation"
                 ) from None
-            if code not in {
-                "RAC_TIMEOUT",
-                "RAC_SIGNAL",
-                "RAC_IO",
-                "RAC_FAILED",
-                "RAS_UNAVAILABLE",
-                "RAC_OUTPUT_LIMIT",
-                "RAC_DECODE",
-                "RAC_STDERR",
-            } or (
+            if code not in WRITE_ERRORS or (
                 cmd[1] == "insert"
                 and code in {"RAC_STDERR", "RAC_DECODE", "RAC_OUTPUT_LIMIT"}
             ):

@@ -2,10 +2,11 @@
 
 import re
 
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import SettingsError as _Invalid
-from saltext.onec.utils.validation import _text
+from saltext.onec.utils.validation import _text, input_id
 from saltext.onec.utils.validation import write_policy as _policy
 
 from . import updates
@@ -64,9 +65,16 @@ _ENUMS = {
 }
 
 
+def _input_text(value):
+    try:
+        return _text(value)
+    except _Invalid:
+        raise InvocationError("INPUT_INVALID: invalid setting text") from None
+
+
 def _settings(mode, settings):
     if not isinstance(settings, dict) or not settings:
-        raise _Invalid("Missing or invalid settings")
+        raise InvocationError("Missing or invalid settings")
     values = {}
     for key, value in settings.items():
         if key in _COUNTS[mode]:
@@ -75,21 +83,21 @@ def _settings(mode, settings):
                 or value < 0
                 or (key == "errors-count-threshold" and value > 100)
             ):
-                raise _Invalid("Expected nonnegative integer in valid range")
+                raise InvocationError("Expected nonnegative integer in valid range")
         elif key in _ENUMS[mode]:
             if value not in _ENUMS[mode][key]:
-                raise _Invalid("Unsupported setting value")
+                raise InvocationError("Unsupported setting value")
         elif mode == "server" and key == "port-range":
-            if not re.fullmatch("[0-9]{1,5}:[0-9]{1,5}", _text(value)):
-                raise _Invalid("Expected min:max")
+            if not re.fullmatch("[0-9]{1,5}:[0-9]{1,5}", _input_text(value)):
+                raise InvocationError("Expected min:max")
             lo, hi = map(int, value.split(":"))
             if not 1 <= lo <= hi <= 65535:
-                raise _Invalid("Invalid port range")
+                raise InvocationError("Invalid port range")
             value = f"{lo}:{hi}"
         elif mode == "cluster" and key == "name":
-            _text(value)
+            _input_text(value)
         else:
-            raise _Invalid("Unsupported property")
+            raise InvocationError("Unsupported property")
         values[key] = str(value)
     return values
 
@@ -190,7 +198,7 @@ def server_managed(
         "server",
         cluster,
         server,
-        [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)],
+        [_cluster(cluster), "--server=" + input_id(server), *client.auth(auth)],
         [],
         settings,
         test,

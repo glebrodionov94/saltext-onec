@@ -7,7 +7,13 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from .transport import SettingsError
+from .errors import (
+    InvocationError,
+    SaltCommandError,
+    SaltInputError,
+    SettingsError,
+    diagnostic,
+)
 
 _handoff = threading.local()
 _BUSY = (
@@ -112,7 +118,7 @@ def _acquire(path, create):
 @contextmanager
 def writer(opts, test=False):
     if type(test) is not bool:
-        raise SettingsError("INPUT_INVALID: test must be boolean")
+        raise InvocationError("INPUT_INVALID: test must be boolean")
     if test:
         yield
         return
@@ -140,5 +146,10 @@ def state_call(opts, name, invoke):
                 return invoke()
             finally:
                 _handoff.key = None
-    except SettingsError as exc:
-        return {"result": False, "name": name, "changes": {}, "comment": str(exc)}
+    except (SaltCommandError, SaltInputError) as exc:
+        return {
+            "result": False,
+            "name": name,
+            "changes": {},
+            "comment": diagnostic(exc),
+        }

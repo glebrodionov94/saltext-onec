@@ -89,7 +89,7 @@ def test_explicit_and_implicit_calls(choose, monkeypatch):
 )
 def test_bad_selection(params, choose, monkeypatch):
     monkeypatch.setattr(rac, "run", lambda *_: pytest.fail("unexpected launch"))
-    with pytest.raises(transport.SettingsError) as err:
+    with pytest.raises(transport.InvocationError) as err:
         onec_cluster.list_(**params)
     assert "NEVER_ECHO" not in str(err.value)
 

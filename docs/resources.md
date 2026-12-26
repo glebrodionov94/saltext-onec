@@ -1,6 +1,6 @@
 # Ресурсы 1С в Salt
 
-Устанавливается один пакет `saltext-onec`. В SLS используйте одну точку: `onec_ресурс.функция`, например `onec_cluster.managed`. См. [сигнатуры 1.0.0rc3](api.md). Справка по вызовам: `salt-call sys.argspec 'onec_*'`, `salt-call sys.list_state_functions 'onec*'`. Инвентаризация: `salt-call onec_cluster.list`, затем с проверенным UUID в переменной `C` — `salt-call onec_server.list cluster="$C" auth=cluster_root`. Доступность активного центрального узла, RAS и версии: `salt-call onec_health.check require_same_version=True`. Это не проверка лицензии или входа в базу.
+Устанавливается один пакет `saltext-onec`. В SLS используйте одну точку: `onec_ресурс.функция`, например `onec_cluster.managed`. См. [сигнатуры 1.0.0rc7](api.md). Справка по вызовам: `salt-call sys.argspec 'onec_*'`, `salt-call sys.list_state_functions 'onec*'`. Для примеров с [профилем `primary`](../README.md#несколько-экземпляров-и-версий) сначала выполните `salt-call onec_cluster.list profile=primary`. Сохраните проверенный UUID кластера в переменной `C`, затем по `salt-call onec_server.list cluster="$C" profile=primary auth=cluster_root` выберите UUID рабочего сервера для `S`. Замените условные UUID и адреса в SLS значениями из инвентаризации соответствующего RAS. Доступность активного центрального узла, RAS и версии: `salt-call onec_health.check cluster="$C" profile=primary auth=cluster_root agent_auth=agent_root require_same_version=True`. Это не проверка лицензии или входа в базу.
 
 ## Как выбрать цель
 
@@ -46,14 +46,14 @@ lab-timeout:
         ras: 'localhost:1545'
         timeout: 60
     - cluster: 'abcdef01-1234-4321-8123-123456789abc'
-    - agent_auth: lab_agent_admin
+    - agent_auth: agent_root
     - settings:
         expiration_timeout: 120
 ```
 
 **Только при исключительном администрировании.** Внешний оператор, другой minion или задание с другим кэшем могут успеть записать значение между контрольным чтением и `update`. Это не атомарная проверка версии. Если нельзя исключить параллельную запись, явно задайте `write_policy: strict`. Идентичность UUID и поля сверяются в пределах одного вызова, не между `test=True` и следующим применением.
 
-При выборе рабочего сервера по имени и порту `onec_server.managed` сверяет `agent_host` и `agent_port` из списка с деталями того же UUID до сравнения параметров. В `onec_server.update` можно дополнительно к UUID передать пару `expected_agent_host` и `expected_agent_port` (целое число) для той же проверки. Имя сравнивается без учёта регистра. Несовпадение блокирует операцию, не перенаправляя её на другой узел.
+При выборе рабочего сервера по имени и порту `onec_server.managed` сверяет `agent_host` и `agent_port` из списка с деталями того же UUID до сравнения параметров. С rc7 `onec_server.enabled` и `onec_server.disabled` также сохраняют исходную пару: проверяют её до решения, нужен ли план или запись, при повторных чтениях и при подтверждении результата. В `onec_server.update`, `onec_server.enable` и `onec_server.disable` можно дополнительно к UUID передать пару `expected_agent_host` и `expected_agent_port` (целое число) для той же проверки. Имя сравнивается без учёта регистра. Несовпадение блокирует операцию, не перенаправляя её на другой узел.
 
 При изменении без версии execution возвращает `unversioned: true` вместе с diff, state переносит предупреждение в `comment`. План не выполняет запись. При применении модуль сравнивает повторный полный ответ `info` с начальным, передаёт только изменившиеся поля и сверяет весь полученный объект. При конфликте до записи обновления нет. При потере подтверждения, неожиданном ответе или несовпадении после записи — `RAC_UNCONFIRMED`, даже если желаемые поля уже видны. Проверьте объект перед следующим запуском; автоматического повтора и отката нет. Совпадающий повтор возвращает пустые изменения.
 
@@ -64,6 +64,7 @@ lab-timeout:
 ```yaml
 ERP:
   onec_infobase.managed:
+    - profile: primary
     - auth: cluster_root
     - cluster: "abcdef01-1234-4321-8123-123456789abc"
     - infobase: "abcdef01-1234-4321-8123-123456789abd"
@@ -77,12 +78,14 @@ UUID и `00ab` выше — примеры, не рабочие значения
 
 ## Порядок ввода в эксплуатацию
 
-Каждый блок — самостоятельный пример. Перед следующим этапом проведите `state.show_sls`, `state.apply <имя> test=True`, применение и идентичный повтор предыдущего. Пустой сервер нельзя проверить вымышленными реквизитами, а зависимые ресурсы в плане ещё не существуют. Создание первого администратора выполняйте отдельным SLS для каждой области.
+Каждый блок — самостоятельный пример. Для каждого этапа проверьте `state.show_sls`, затем план `state.apply <имя> test=True`. После согласования примените один раз. Перед идентичным повтором проверьте код возврата, результат каждого state и подтвердите изменения чтением на том же RAS. При ошибке остановитесь. Пустой сервер нельзя проверить вымышленными реквизитами, а зависимые ресурсы в плане ещё не существуют. Создание первого администратора выполняйте отдельным SLS для каждой области.
 
 ```yaml
 agent-admin:
   onec_admin.present:
+    - profile: primary
     - scope: agent
+    - auth: agent_root
     - credential: agent_root
     - bootstrap: true
 ```
@@ -90,7 +93,10 @@ agent-admin:
 ```yaml
 cluster-admin:
   onec_admin.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - scope: cluster
+    - auth: cluster_root
     - credential: cluster_root
     - bootstrap: true
 ```
@@ -102,12 +108,16 @@ cluster-admin:
 ```yaml
 cluster-settings:
   onec_cluster.managed:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - agent_auth: agent_root
     - settings:
         expiration_timeout: 120
 
 worker.example.org:
   onec_server.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - agent_port: 1640
     - port_range: "1660:1691"
     - auth: cluster_root
@@ -121,6 +131,8 @@ worker.example.org:
 ```yaml
 ERP:
   onec_infobase.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_root
     - db_server: pg.example.org
     - db_name: erp
@@ -135,6 +147,8 @@ ERP:
 ```yaml
 ERP:
   onec_infobase.managed:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_root
     - scheduled_jobs_deny: false
 ```
@@ -142,6 +156,8 @@ ERP:
 ```yaml
 worker.example.org:
   onec_rule.managed:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_root
     - agent_port: 1640
     - prune: false
@@ -163,6 +179,8 @@ worker.example.org:
 ```yaml
 ERP_SQL:
   onec_infobase.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_root
     - dbms: MSSQLServer
     - db_server: sql01.example.org
@@ -185,6 +203,8 @@ ERP_SQL:
 ```yaml
 ERP:
   onec_infobase.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_root
     - db_server: pg.example.org
     - db_name: erp
@@ -206,6 +226,8 @@ ERP:
 ```yaml
 monitor:
   onec_counter.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_root
     - settings:
         collection_time: 60
@@ -217,6 +239,8 @@ monitor:
 ```yaml
 observe:
   onec_limit.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_root
     - settings:
         counter: monitor
@@ -233,14 +257,18 @@ observe:
 ```yaml
 Restricted:
   onec_profile.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - auth: cluster_admin
 ```
 
-`onec_profile.info name=Restricted cluster=$C` возвращает режимы и `data_version`, а `onec_profile.acl name=Restricted cluster=$C category=app` — идентификаторы записей и версию без масок и физических путей. Добавьте `auth=cluster_admin`, если настроена аутентификация. Сверяйте назначение записи в консоли администратора. Для отзыва одной записи используйте свежую версию профиля, а не идентификатор версии кластера. В примерах ниже замените версии и UUID фактическими; не вычисляйте подтверждение автоматически при apply.
+`onec_profile.info name=Restricted cluster="$C" profile=primary auth=cluster_admin` возвращает режимы и `data_version`, а `onec_profile.acl name=Restricted cluster="$C" profile=primary auth=cluster_admin category=app` — идентификаторы записей и версию без масок и физических путей. Сверяйте назначение записи в консоли администратора. Для отзыва одной записи используйте свежую версию профиля, а не идентификатор версии кластера. В примерах ниже замените версии и UUID фактическими; не вычисляйте подтверждение автоматически при apply.
 
 ```yaml
 revoke-old-tool:
   onec_profile.acl_absent:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - name: Restricted
     - category: app
     - entry: OldTool
@@ -258,6 +286,8 @@ revoke-old-tool:
 ```yaml
 ERP-transfer:
   onec_service_setting.present:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - scope: cluster
     - service: 18
     - infobase_name: ERP
@@ -267,6 +297,8 @@ ERP-transfer:
 
 ERP-disk-speed:
   onec_service_setting.managed:
+    - profile: primary
+    - cluster: abcdef01-1234-4321-8123-123456789abc
     - scope: server
     - server: '12345678-1234-1234-1234-123456789abc'
     - service: 18
@@ -278,7 +310,7 @@ ERP-disk-speed:
 
 `present` создаёт или обновляет, `managed` не создаёт. Изменять и удалять можно только `active: no`. **Ни один state не вызывает RAC apply**: активация затрагивает всю область, а на сервере успешный код возврата не гарантирует `active: yes`. Совпадение сохранённых параметров (`changes: {}`) не означает активацию. Не используйте смену `data_version` как её подтверждение и не повторяйте `apply` автоматически. [Результаты проверки](qualification.md). Для кластера разрешены положительные целые `number_of_days_before_data_transfer`, `number_of_days_for_request_statistics_accumulation`, `number_of_requests_to_change_access_speed` и `service_data_write_servers_priority` (`first-with-high-speed-data-access` либо `first-with-low-speed-data-access`). Для сервера — `max_service_data_size` (неотрицательное целое) и `service_data_access_speed` (`high` или `low`). Каталоги и параметры внешних процессов не передаются.
 
-Для `absent` вместо `settings` задайте `confirm` с UUID настройки и `expected_data_version` строкой из `onec_service_setting.snapshot scope=cluster cluster=$C` либо `scope=server cluster=$C server=$S`. Получайте версию заново между операциями: на стенде она могла быть общей для двух списков. Для `present`/`managed` версия необязательна; при записи используется версия свежего чтения. Повтор при уже достигнутом состоянии не требует новой версии. Execution: `ensure`, `update`, `remove`, по умолчанию план. После ошибки не повторяйте запись вслепую: сравните снимок и UUID. `reconciled_after_error` означает, что результат подтверждён чтением, а не ответом на запись.
+Для `absent` вместо `settings` задайте `confirm` с UUID настройки и `expected_data_version` строкой из `onec_service_setting.snapshot scope=cluster cluster="$C" profile=primary auth=cluster_admin` либо `onec_service_setting.snapshot scope=server cluster="$C" profile=primary auth=cluster_admin server="$S"`. Получайте версию заново между операциями: на стенде она могла быть общей для двух списков. Для `present`/`managed` версия необязательна; при записи используется версия свежего чтения. Повтор при уже достигнутом состоянии не требует новой версии. Execution: `ensure`, `update`, `remove`, по умолчанию план. После ошибки не повторяйте запись вслепую: сравните снимок и UUID. `reconciled_after_error` означает, что результат подтверждён чтением, а не ответом на запись.
 
 ## Операции без state
 
@@ -290,4 +322,4 @@ ERP-disk-speed:
 
 **Счётчики.** При создании с `filter_type: all-selected` или `all-but-selected` укажите `filter` непустой строкой в синтаксисе своей версии RAC. Значение не включается в ответ, но передаётся нативной утилите. Изменение метрик сохраняет отбор. Переключение фильтра и группировки отобранного счётчика не поддерживается. Не считайте подтверждение сохранения строки доказательством корректности прикладной выборки.
 
-**Активация настроек.** Только отдельная execution-функция `onec_service_setting.activate_cluster`. На согласованном стенде сначала получите `snapshot scope=cluster`, проверьте UUID кластера и полный перечень ожидающих настроек, включая чужие. Убедитесь, что все они предназначены для активации. Укажите в `confirm` список UUID **всех** ожидающих настроек без повторов и строку `expected_data_version` именно этого снимка. По умолчанию выполняется только план. Для записи требуется `test=False`. Ограничения: сервис 18, конкретная ИБ, `scalability: no`, известная схема полей. Код возврата 0 недостаточен: проверяется весь инвентарь и `active: yes`. При расхождении не пытайтесь слепо повторить команду. Не путать с `onec_rule.apply`. Для рабочего сервера `apply` недоступен.
+**Активация настроек.** Только отдельная execution-функция `onec_service_setting.activate_cluster`. На согласованном стенде сначала получите `salt-call onec_service_setting.snapshot scope=cluster cluster="$C" profile=primary auth=cluster_admin`, проверьте UUID кластера и полный перечень ожидающих настроек, включая чужие. Убедитесь, что все они предназначены для активации. Укажите в `confirm` список UUID **всех** ожидающих настроек без повторов и строку `expected_data_version` именно этого снимка. По умолчанию выполняется только план. Для записи требуется `test=False`. Ограничения: сервис 18, конкретная ИБ, `scalability: no`, известная схема полей. Код возврата 0 недостаточен: проверяется весь инвентарь и `active: yes`. При расхождении не пытайтесь слепо повторить команду. Не путать с `onec_rule.apply`. Для рабочего сервера `apply` недоступен.

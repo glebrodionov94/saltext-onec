@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError, VersionConflict
 
 C = "12345678-1234-1234-1234-123456789abc"
@@ -86,7 +87,11 @@ def test_create_then_noop(api):
 )
 def test_invalid_before_rac(api, bad):
     m, rac = api
-    with pytest.raises(SettingsError):
+    with pytest.raises(
+        InvocationError
+        if "test" in bad or "service-data-access-speed" in bad.get("settings", {})
+        else SettingsError
+    ):
         m.ensure(**{**K, "settings": LOWER, **bad})
     rac.assert_not_called()
 

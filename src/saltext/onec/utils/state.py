@@ -1,9 +1,70 @@
 """Salt state adapter. Resolve once per resource, never assume a failed read means absent."""
 
+import re
+from copy import deepcopy
+
+from .errors import WRITE_ERRORS, SaltCommandError, SaltInputError, diagnostic
 from .targets import TargetError, resolve, worker
 from .transport import CommandError, SettingsError, bind
 from .validation import write_policy
 from .writer import state_call
+
+_META = {
+    "plan_only",
+    "unversioned",
+    "reconciled_after_error",
+    "reconciled_without_uuid",
+    "write_error",
+}
+_RESERVED = _META | {"changes", "result", "comment"}
+
+_PRIVATE = {"password", "passwd", "pwd", "token", "secret", "private_key", "argv"}
+
+
+def _check_payload(value, *, root=False):
+    """Reject non-data values and credential-bearing keys even in nested changes."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TargetError("INVALID_RESULT: expected a string key")
+            label = re.sub(r"[-_\s]+", "_", key.strip().casefold())
+            if label in _RESERVED and not (root and key in _META):
+                raise TargetError("INVALID_RESULT: unexpected reserved change key")
+            if label in _PRIVATE or any(
+                label.endswith("_" + field) for field in _PRIVATE
+            ):
+                raise TargetError("INVALID_RESULT: private fields in change data")
+            _check_payload(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _check_payload(item)
+    elif value is not None and not isinstance(value, (bool, int, float, str)):
+        raise TargetError("INVALID_RESULT: unexpected value in change data")
+
+
+def _check_changes(changes, test, *, require_version=False):
+    """Reject state envelopes, malformed control flags and empty plans."""
+    if not isinstance(changes, dict):
+        raise TargetError("INVALID_RESULT: expected an execution change dictionary")
+    if not changes:
+        return
+    _check_payload(changes, root=True)
+    if not changes.keys() - _META or any(
+        changes[k] is not True for k in (_META - {"write_error"}) & changes.keys()
+    ):
+        raise TargetError("INVALID_RESULT: invalid change metadata")
+    if require_version and "unversioned" in changes:
+        raise TargetError("INVALID_RESULT: expected a versioned change")
+    if "plan_only" in changes and (not test or "unversioned" in changes):
+        raise TargetError("INVALID_RESULT: unexpected preview metadata")
+    if "reconciled_after_error" in changes and test:
+        raise TargetError("INVALID_RESULT: unexpected write in preview")
+    if "write_error" in changes and (
+        not changes.get("reconciled_after_error")
+        or not isinstance(changes["write_error"], str)
+        or changes["write_error"] not in WRITE_ERRORS
+    ):
+        raise TargetError("INVALID_RESULT: unexpected recovery metadata")
 
 
 def apply(
@@ -12,12 +73,12 @@ def apply(
     if "write_policy" in params:
         try:
             write_policy(params["write_policy"], opts.get("test", True))
-        except SettingsError as exc:
+        except (SettingsError, SaltInputError) as exc:
             return {
                 "result": False,
                 "name": params["name"],
                 "changes": {},
-                "comment": str(exc),
+                "comment": diagnostic(exc),
             }
     return state_call(
         opts,
@@ -27,7 +88,7 @@ def apply(
 
 
 def _apply(salt, opts, fn, params, scope, by_server, label_only):
-    args = dict(params)
+    args = deepcopy(params)
     name = args["name"]
     if label_only:
         args.pop("name")
@@ -60,15 +121,28 @@ def _apply(salt, opts, fn, params, scope, by_server, label_only):
             args["server"] = worker(
                 salt, args["cluster"], server, host, port, args.get("auth"), profile
             )
-            if fn == "onec_server.update" and server is None:
+            if (
+                fn
+                in ("onec_server.update", "onec_server.enable", "onec_server.disable")
+                and server is None
+            ):
                 args["expected_agent_host"] = host
                 args["expected_agent_port"] = port
             targets.append("server " + args["server"])
         changes = salt[fn](test=test, **args)
-        if not isinstance(changes, dict):
-            raise TargetError("INVALID_RESULT: expected a change dictionary")
-    except (CommandError, SettingsError, TargetError) as exc:
+        _check_changes(
+            changes,
+            test,
+            require_version=(
+                params.get("write_policy") == "strict"
+                or params.get("expected_data_version") is not None
+            ),
+        )
+    except TargetError as exc:
         ret["comment"] = str(exc)
+        return ret
+    except (SaltCommandError, SaltInputError) as exc:
+        ret["comment"] = diagnostic(exc)
         if not test and isinstance(exc, CommandError):
             ret["comment"] += "; check actual state before retrying"
         return ret
