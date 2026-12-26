@@ -242,9 +242,9 @@ def _failure(tool, text):
         return CommandError(
             "IBCMD_LICENSE_CONTEXT: platform reported invalid license state; check access to licensing and platform build"
         )
-    if (
-        tool == "ibcmd"
-        and r"\ConfigDumpInfo.xml\ConfigDumpInfo.xml'. 3(0x00000003)" in text
+    if tool == "ibcmd" and (
+        r"\ConfigDumpInfo.xml\ConfigDumpInfo.xml'. 3(0x00000003)" in text
+        or "/ConfigDumpInfo.xml/ConfigDumpInfo.xml'. 2(0x00000002):" in text
     ):
         return ExportDirectoryRequired(
             "IBCMD_DIRECTORY_REQUIRED: expected an export directory"

@@ -298,7 +298,11 @@ def _inventory(path, limit):
             raise ValueError
         (versions,) = root.findall(ns + "ConfigVersions")
         if (
-            root.attrib == {"format": "Hierarchical", "version": "2.21"}
+            root.attrib
+            in (
+                {"format": "Hierarchical", "version": "2.20"},
+                {"format": "Hierarchical", "version": "2.21"},
+            )
             and not versions.attrib
             and len(versions) == 0
         ):
@@ -333,7 +337,7 @@ def config_info(conn, db_path):
         try:
             _run(conn, root, command, f"--out={xml}")
         except transport.ExportDirectoryRequired:
-            # 8.5.1 expects a directory. Only repeat this read on the offline copy.
+            # 8.3.27 and 8.5.1 expect a directory. Only repeat this read on the offline copy.
             if os.path.lexists(xml):
                 raise
             out = root / "inventory"

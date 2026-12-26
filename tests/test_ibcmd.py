@@ -305,24 +305,27 @@ def test_ibcmd_reports_distinct_license_context_without_details(message, code):
 
 
 @pytest.mark.parametrize("body", ["", "garbage", "<Metadata/>", "<Unknown/>"])
-def test_only_explicit_empty_config(tmp_path, body):
+@pytest.mark.parametrize("version", ["2.20", "2.21", "2.99"])
+def test_only_explicit_empty_config(tmp_path, body, version):
     from saltext.onec.clients.ibcmd import _inventory
 
     xml = tmp_path / "ConfigDumpInfo.xml"
     xml.write_text(
-        '<ConfigDumpInfo xmlns="http://v8.1c.ru/8.3/xcf/dumpinfo" format="Hierarchical" version="2.21"><ConfigVersions>'
+        f'<ConfigDumpInfo xmlns="http://v8.1c.ru/8.3/xcf/dumpinfo" format="Hierarchical" version="{version}"><ConfigVersions>'
         + body
         + "</ConfigVersions></ConfigDumpInfo>",
         encoding="utf-8-sig",
     )
-    if body:
+    if body or version == "2.99":
         with pytest.raises(transport.CommandError):
             _inventory(xml, 1024)
     else:
         assert _inventory(xml, 1024) == {"metadata_count": 0, "name": None, "id": None}
 
 
-@pytest.mark.parametrize("case", ["directory", "partial", "other", "timeout", "twice"])
+@pytest.mark.parametrize(
+    "case", ["directory", "linux", "denied", "partial", "other", "timeout", "twice"]
+)
 def test_directory_export_is_bounded_and_only_for_exact_path(
     api, tmp_path, monkeypatch, case
 ):
@@ -337,6 +340,11 @@ def test_directory_export_is_bounded_and_only_for_exact_path(
         out = Path(args[-1].split("=", 1)[1])
         calls.append(out)
         if len(calls) == 1:
+            if case in ("linux", "denied"):
+                code = "2(0x00000002)" if case == "linux" else "13(0x0000000d)"
+                raise transport._failure(
+                    tool, f"'{out}/ConfigDumpInfo.xml'. {code}: diagnostic"
+                )
             if case == "partial":
                 out.write_bytes(b"partial")
             if case == "other":
@@ -356,10 +364,10 @@ def test_directory_export_is_bounded_and_only_for_exact_path(
         )
 
     monkeypatch.setattr(transport, "run", run)
-    if case == "directory":
+    if case in ("directory", "linux"):
         assert api.config_info(str(db), profile="lab")["metadata_count"] == 0
     else:
         with pytest.raises(transport.CommandError):
             api.config_info(str(db), profile="lab")
-    assert len(calls) == (2 if case in ("directory", "twice") else 1)
+    assert len(calls) == (2 if case in ("directory", "linux", "twice") else 1)
     assert marker.read_bytes() == b"original" and not calls[0].parent.exists()

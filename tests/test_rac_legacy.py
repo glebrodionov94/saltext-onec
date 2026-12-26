@@ -212,3 +212,22 @@ def test_legacy_service_settings_read_only():
     assert ctx.snapshot() == {"settings": [], "data_version": None}
     with pytest.raises(transport.CommandError):
         ctx._read()
+
+
+@pytest.mark.parametrize("rename", [False, True])
+def test_8327_lifetime_refusal_never_sends_partial_rename(rename):
+    # Sanitized 8.3.27.1559: the CLI can commit the name alone and exit zero.
+    client = Legacy(
+        f"cluster : {C}\nname : Локальный кластер\nlifetime-limit : 0\n",
+        error=ERROR.rstrip() + "\n",
+    )
+    desired = {"lifetime-limit": 60}
+    if rename:
+        desired["name"] = "Проба"
+    with pytest.raises(transport.SettingsError, match="LIFETIME_UNVERIFIED"):
+        settings.cluster_managed(client, C, desired, test=True)
+    with pytest.raises(transport.VersionFlagUnsupported, match="RAC_VERSION_REQUIRED"):
+        settings.cluster_managed(client, C, desired, test=False)
+    plain = ["cluster", "info", "--cluster=" + C]
+    guarded = [*plain, "--get-data-version"]
+    assert client.calls == [guarded, plain, guarded]
