@@ -353,3 +353,48 @@ def test_server_settings_cannot_be_activated_by_cluster_api(api):
     with pytest.raises(SettingsError, match="SERVICE_CONFIRM"):
         server.activate_cluster([ID], "aa", False)
     rac.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["present", "managed"])
+def test_server_new_version_is_not_activation_or_a_retry(api, monkeypatch, action):
+    """Two pending settings after a native apply: stored options match, neither is active."""
+    from saltext.onec.states import onec_service_setting as state
+
+    module, rac = api
+    peer = LOW.replace(ID, "42345678-1234-1234-1234-123456789abc").replace(
+        "ERP", "Peer"
+    )
+    pending = LOW + peer
+    rac.return_value = pending + V
+    before = module.snapshot("server", C, server=S)
+    # Native server apply returned zero, changed only the trailer and left both inactive.
+    rac.return_value = pending + "data-version : bb"
+    after = module.snapshot("server", C, server=S)
+    assert (before["data_version"], after["data_version"]) == ("aa", "bb")
+    assert after["settings"] == before["settings"]
+    assert {row["infobase_name"]: row["active"] for row in after["settings"]} == {
+        "ERP": "no",
+        "Peer": "no",
+    }
+    monkeypatch.setattr(
+        state,
+        "__salt__",
+        {
+            "onec_service_setting.ensure": module.ensure,
+            "onec_service_setting.update": module.update,
+        },
+    )
+    for preview in (True, False, False):
+        monkeypatch.setattr(state, "__opts__", dict(module.__opts__, test=preview))
+        result = getattr(state, action)(name="stored", **K, settings=LOWER)
+        assert result["result"] is True and result["changes"] == {}
+    assert module.snapshot("server", C, server=S) == after
+    assert rac.call_count == 6
+    for request in rac.call_args_list:
+        assert request.args[0] == [
+            "service-setting-server",
+            "list",
+            "--cluster=" + C,
+            "--server=" + S,
+            "--get-data-version",
+        ]
