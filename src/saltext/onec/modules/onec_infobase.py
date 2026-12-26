@@ -97,7 +97,7 @@ def ensure(
     dbms="PostgreSQL",
     verify_delays=None,
     connection=None,
-    write_policy="strict",
+    write_policy="auto",
 ):
     """Register an infobase or reconcile its requested properties.
 
@@ -111,10 +111,13 @@ def ensure(
     ``create_database=True``. After an uncertain result, check both RAC and the
     database before retrying; ``verify_delays`` controls read retries only.
 
-    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
-    requires test mode. ``auto`` permits selected unversioned updates on
-    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
-    No atomic conflict protection is available there. Creation is unchanged.
+    ``write_policy`` defaults to ``auto`` and uses the object version when
+    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    ``descr``, ``scheduled_jobs_deny`` and ``sessions_deny`` on a verified
+    PostgreSQL registration.
+    Unversioned updates require exclusive administration; conflict checks
+    are not atomic. ``strict`` requires a version for updates. ``read_only``
+    requires test mode. Creation is unchanged.
 
     CLI Example:
 
@@ -144,7 +147,7 @@ def update(
     test=True,
     expected_data_version=None,
     connection=None,
-    write_policy="strict",
+    write_policy="auto",
 ):
     """Change selected properties without changing the database binding.
 
@@ -156,10 +159,13 @@ def update(
     Returns old and new values or ``{}`` if unchanged. Preview with
     ``test=True`` before restricting sessions or jobs.
 
-    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
-    requires test mode. ``auto`` permits selected unversioned updates on
-    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
-    No atomic conflict protection is available there.
+    ``write_policy`` defaults to ``auto`` and uses the object version when
+    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    ``descr``, ``scheduled_jobs_deny`` and ``sessions_deny`` on a verified
+    PostgreSQL registration.
+    Unversioned updates require exclusive administration; conflict checks
+    are not atomic. ``strict`` requires a version for updates. ``read_only``
+    requires test mode.
 
     CLI Example:
 

@@ -48,7 +48,7 @@ def info(cluster, profile=None, connection=None):
 
     Use ``cluster`` from ``onec_cluster.list`` on the same ``profile`` or
     ``connection``. Returns a mapping of cluster settings and ``data_version``.
-    A missing version cannot authorize an update.
+    A missing version blocks strict updates; see ``onec_cluster.update``.
 
     CLI Example:
 
@@ -81,7 +81,7 @@ def update(
     test=True,
     expected_data_version=None,
     connection=None,
-    write_policy="strict",
+    write_policy="auto",
 ):
     """Update selected settings on an existing cluster by UUID.
 
@@ -93,10 +93,12 @@ def update(
     Returns old and new values or ``{}`` if unchanged. ``test=True`` previews
     the change without writing.
 
-    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
-    requires test mode. ``auto`` permits selected unversioned updates on
-    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
-    No atomic conflict protection is available there.
+    ``write_policy`` defaults to ``auto`` and uses the object version when
+    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    ``name``, ``expiration_timeout`` and ``load_balancing_mode``.
+    Unversioned updates require exclusive administration; conflict checks
+    are not atomic. ``strict`` requires a version for updates. ``read_only``
+    requires test mode.
 
     CLI Example:
 

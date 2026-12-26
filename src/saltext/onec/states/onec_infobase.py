@@ -24,7 +24,7 @@ def present(
     dbms="PostgreSQL",
     verify_delays=None,
     connection=None,
-    write_policy="strict",
+    write_policy="auto",
 ):
     """Register an infobase or reconcile its explicit properties without repointing it.
 
@@ -34,10 +34,13 @@ def present(
     with ``create_database: false``, registration can modify its contents.
     ``test=True`` previews RAC changes without registering or creating a database.
 
-    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
-    requires test mode. ``auto`` permits selected unversioned updates on
-    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
-    No atomic conflict protection is available there. Creation is unchanged.
+    ``write_policy`` defaults to ``auto`` and uses the object version when
+    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    ``descr``, ``scheduled_jobs_deny`` and ``sessions_deny`` on a verified
+    PostgreSQL registration.
+    Unversioned updates require exclusive administration; conflict checks
+    are not atomic. ``strict`` requires a version for updates. ``read_only``
+    requires test mode. Creation is unchanged.
 
     .. code-block:: yaml
 
@@ -66,7 +69,7 @@ def managed(
     profile=None,
     expected_data_version=None,
     connection=None,
-    write_policy="strict",
+    write_policy="auto",
 ):
     """Update selected properties of an existing infobase registration.
 
@@ -75,10 +78,13 @@ def managed(
     supply ``expected_data_version`` from its info. Denying sessions can block
     users. ``test=True`` previews changes without updating the registration.
 
-    ``write_policy`` defaults to ``strict`` for updates. ``read_only``
-    requires test mode. ``auto`` permits selected unversioned updates on
-    Linux RAC and agent 8.3.27.1559 under exclusive administration only.
-    No atomic conflict protection is available there.
+    ``write_policy`` defaults to ``auto`` and uses the object version when
+    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    ``descr``, ``scheduled_jobs_deny`` and ``sessions_deny`` on a verified
+    PostgreSQL registration.
+    Unversioned updates require exclusive administration; conflict checks
+    are not atomic. ``strict`` requires a version for updates. ``read_only``
+    requires test mode.
 
     .. code-block:: yaml
 

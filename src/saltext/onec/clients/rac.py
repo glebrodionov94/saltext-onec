@@ -14,10 +14,19 @@ class RacClient:
         self.profile = profile
         self._connection = None
 
-    def run(self, args, *, deadline=None):
+    def _bound(self):
         if self._connection is None:
             self._connection = connection(self._opts, self.profile)
-        conn = self._connection
+        return self._connection
+
+    def local_help(self, scope):
+        """Query local RAC admin syntax, never RAS permissions."""
+        if scope not in ("agent", "cluster"):
+            raise SettingsError("AUTH_INVALID: invalid administration scope")
+        return run(self._bound(), "rac", ["help", scope])
+
+    def run(self, args, *, deadline=None):
+        conn = self._bound()
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:

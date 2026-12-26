@@ -1,10 +1,12 @@
 """1C admin execution functions."""
 
 from saltext.onec.clients import admin as _admin
+from saltext.onec.clients import admin_queries as _queries
 from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import write_policy as _policy
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_admin"
@@ -40,6 +42,81 @@ def list_(scope, cluster=None, auth=None, profile=None, connection=None):
     return _public(_admin.admins(_client(profile), cluster, auth))
 
 
+def info(name, scope, cluster=None, auth=None, profile=None, connection=None):
+    """Return one administrator by exact name, never a password.
+
+    Use ``scope=agent`` without a cluster or ``scope=cluster`` with its UUID.
+    ``auth`` refers to the current administrator in Pillar. An absent name
+    raises ``ADMIN_NOT_FOUND``; use ``exists`` for an absence check.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_admin.info name=auditor scope=agent auth=agent_admin
+    """
+    _check(scope, cluster)
+    client = _client(_bind(__opts__, profile, connection))
+    return _public(_queries.info(client, name, cluster=cluster, auth=auth))
+
+
+def exists(name, scope, cluster=None, auth=None, profile=None, connection=None):
+    """Check whether an administrator exists in the selected authority.
+
+    Specify an exact name and a cluster UUID only for ``scope=cluster``.
+    Returns a boolean. Unavailable, ambiguous and malformed inventories
+    are errors, never evidence that an administrator is missing.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_admin.exists name=auditor scope=agent auth=agent_admin
+    """
+    _check(scope, cluster)
+    client = _client(_bind(__opts__, profile, connection))
+    return _queries.exists(client, name, cluster=cluster, auth=auth)
+
+
+def verify(scope, auth, cluster=None, profile=None, connection=None):
+    """Verify password authentication against a protected administrator list.
+
+    ``auth`` is a Pillar reference, not a password. For ``scope=cluster``
+    supply the cluster UUID. Returns True for verified access or False on
+    explicit authentication rejection. An unprotected list or an inconclusive
+    check is an error. This does not test write permissions or OS sign-in.
+    Avoid repeated checks: failed logins can trigger account lockout.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_admin.verify scope=cluster cluster="$C" auth=cluster_admin
+    """
+    _check(scope, cluster)
+    client = _client(_bind(__opts__, profile, connection))
+    return _queries.verify(client, auth, cluster=cluster)
+
+
+def capabilities(scope, profile=None, connection=None):
+    """Describe local administrative CLI options for an agent or cluster.
+
+    Returns a mapping of the selected RAC version and advertised options.
+    No remote login is attempted. CLI declarations are not proof of server
+    support, effective permissions or an implemented Salt write operation.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local onec_admin.capabilities scope=agent
+    """
+    if scope not in ("agent", "cluster"):
+        raise _Invalid("Specify scope=agent or scope=cluster")
+    client = _client(_bind(__opts__, profile, connection))
+    return _queries.capabilities(client, scope)
+
+
 def ensure(
     name,
     scope,
@@ -47,11 +124,13 @@ def ensure(
     cluster=None,
     auth=None,
     bootstrap=False,
-    read_only=False,
+    read_only=None,
     os_user=None,
     profile=None,
     test=True,
     connection=None,
+    write_policy="auto",
+    auth_methods=None,
 ):
     """Register an administrator without rotating an existing password.
 
@@ -59,9 +138,17 @@ def ensure(
     names the current writer in Pillar. Supply a separate Pillar ``credential``
     whose user matches ``name``, or use ``os_user`` after bootstrap.
 
+    To enable both methods explicitly supply ``auth_methods=[pwd, os]``
+    with matching ``credential`` and ``os_user``. Omit ``read_only`` to
+    leave an existing role unmanaged. Never use a shared password here.
     The first administrator requires ``bootstrap=True`` and a writable password
     account. Only agent administrators can be read-only. Returns the added name
     and scope or ``{}`` if compatible. ``test=True`` previews the change.
+
+    ``write_policy=auto`` prefers versioned writes; only Linux RAC and
+    agent 8.3.27.1559 allow baseline writes without a version. Require
+    exclusive administration there. Use ``strict`` to require versions,
+    or ``read_only`` for test mode only.
 
     CLI Example:
 
@@ -69,6 +156,7 @@ def ensure(
 
         salt-call --local onec_admin.ensure name=auditor scope=agent auth=agent_admin credential=agent_auditor read_only=True test=True
     """
+    _policy(write_policy, test)
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         _check(scope, cluster)
@@ -82,11 +170,20 @@ def ensure(
             test,
             read_only,
             os_user,
+            write_policy=write_policy,
+            auth_methods=auth_methods,
         )
 
 
 def remove(
-    name, scope, cluster=None, auth=None, profile=None, test=True, connection=None
+    name,
+    scope,
+    cluster=None,
+    auth=None,
+    profile=None,
+    test=True,
+    connection=None,
+    write_policy="auto",
 ):
     """Remove an administrator by exact name from one authority.
 
@@ -97,13 +194,21 @@ def remove(
     Warning: Removal is irreversible. ``test=True`` checks the request without
     revoking access. The caller and last writer are protected.
 
+    ``write_policy=auto`` prefers versioned writes; only Linux RAC and
+    agent 8.3.27.1559 allow baseline writes without a version. Require
+    exclusive administration there. Use ``strict`` to require versions,
+    or ``read_only`` for test mode only.
+
     CLI Example:
 
     .. code-block:: bash
 
         salt-call --local onec_admin.remove name=auditor scope=agent auth=agent_admin test=True
     """
+    _policy(write_policy, test)
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         _check(scope, cluster)
-        return _admin.admin_absent(_client(profile), name, cluster, auth, test)
+        return _admin.admin_absent(
+            _client(profile), name, cluster, auth, test, write_policy=write_policy
+        )

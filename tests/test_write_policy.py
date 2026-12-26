@@ -116,6 +116,48 @@ def change(c, policy="auto", test=False, **kw):
     )
 
 
+@pytest.mark.parametrize("mode", ["cluster", "server", "infobase", "registration"])
+@pytest.mark.parametrize("via_state", [False, True])
+def test_baseline_without_policy(private_minion, monkeypatch, mode, via_state):
+    from importlib import import_module
+
+    resource = "infobase" if mode == "registration" else mode
+    name = "onec_" + resource
+    mod = import_module("saltext.onec.modules." + name)
+    state = import_module("saltext.onec.states." + name)
+    client = Lab(resource)
+    monkeypatch.setattr(mod, "_client", lambda profile: client)
+    fn = mod.ensure if mode == "registration" else mod.update
+    managed = state.present if mode == "registration" else state.managed
+    monkeypatch.setattr(state, "__salt__", {name + "." + fn.__name__: fn})
+    kw = {
+        "cluster": dict(settings={"name": "Next"}),
+        "server": dict(settings={"connections_limit": 120}, server=S),
+        "infobase": dict(descr="Next", infobase=S),
+        "registration": dict(descr="Next", db_server="db", db_name="erp"),
+    }[mode]
+
+    def apply(test):
+        if via_state:
+            monkeypatch.setitem(state.__opts__, "test", test)
+            result = managed("ERP", cluster=C, **kw)
+            assert result["result"] is (None if test else True), result
+            if result["changes"]:
+                assert "unversioned" in result["comment"]
+            return result["changes"]
+        args = {"name": "ERP"} if resource == "infobase" else {}
+        result = fn(cluster=C, test=test, **args, **kw)
+        if result:
+            assert result.pop("unversioned") is True
+        return result
+
+    plan = apply(True)
+    assert plan and not client.writes
+    assert apply(False) == plan
+    assert apply(False) == {} and len(client.writes) == 1
+    assert not any(arg.startswith("--data-version=") for arg in client.writes[0])
+
+
 def test_minimal_plain_update_under_explicit_policy():
     c = Lab()
     plan = change(c, test=True)
@@ -156,8 +198,16 @@ def test_refuse_before_io(policy):
 def test_mismatch(side):
     c = Lab()
     c.build[side] = "8.3.27.1560"
+
+    def update(test):
+        return settings.cluster_managed(c, C, {"name": "Second"}, test=test)
+
+    assert update(True) == {
+        "name": {"old": "First", "new": "Second"},
+        "plan_only": True,
+    }
     with pytest.raises(SettingsError, match="BUILD"):
-        change(c)
+        update(False)
     assert not c.writes
 
 
@@ -209,7 +259,9 @@ def test_modern_path():
     c = Lab()
     c.error = None
     c.version = "ab"
-    assert change(c) == {"name": {"old": "First", "new": "Second"}}
+    assert settings.cluster_managed(c, C, {"name": "Second"}, test=False) == {
+        "name": {"old": "First", "new": "Second"}
+    }
     assert "--data-version=ab" in c.writes[0] and ["--version"] not in c.calls
 
 
@@ -226,18 +278,31 @@ def test_unverified_field_blocks_the_whole_request():
     assert not c.writes
 
 
+def test_unknown_build_cannot_apply_even_a_partial_plan():
+    c = Lab()
+    c.build = ["8.5.1.1423"] * 2
+    desired = {"name": "Second", "max-memory-size": 100}
+    plan = settings.cluster_managed(c, C, desired, test=True)
+    assert plan == {
+        "name": {"old": "First", "new": "Second"},
+        "max-memory-size": {"old": "0", "new": "100"},
+        "plan_only": True,
+    }
+    with pytest.raises(SettingsError, match="RAC_UNSUPPORTED"):
+        settings.cluster_managed(c, C, desired, test=False)
+    assert not c.writes
+
+
 def test_server_binding():
     c = Lab("server")
     c.row["cluster"] = S
     with pytest.raises(SettingsError):
-        settings.server_managed(
-            c, C, S, {"connections-limit": 250}, write_policy="auto", test=False
-        )
+        settings.server_managed(c, C, S, {"connections-limit": 250}, test=False)
     assert not c.writes
     c.row["cluster"] = C
-    assert settings.server_managed(
-        c, C, S, {"connections-limit": 250}, write_policy="auto", test=False
-    )["unversioned"]
+    assert settings.server_managed(c, C, S, {"connections-limit": 250}, test=False)[
+        "unversioned"
+    ]
     assert c.writes == [
         [
             "server",
@@ -259,7 +324,6 @@ def test_ib_uses_full_snapshot_without_exposing_private_fields(present):
             cluster=C,
             descr="Новая: ИБ",
             sessions_deny=False,
-            write_policy="auto",
             test=test,
         )
         if present:
@@ -458,6 +522,7 @@ def test_disabled_on_non_linux(monkeypatch):
 
     monkeypatch.setattr(updates, "sys", SimpleNamespace(platform="win32"))
     c = Lab()
+    assert settings.cluster_managed(c, C, {"name": "Second"}, test=True)["plan_only"]
     with pytest.raises(SettingsError, match="RAC_BUILD"):
         change(c)
     assert not c.writes
@@ -483,7 +548,6 @@ def test_manual_token_never_lost_for_ib():
             C,
             descr="New",
             expected_data_version="ab",
-            write_policy="auto",
             test=False,
         )
     assert c.reads == 0 and not c.writes

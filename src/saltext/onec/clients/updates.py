@@ -1,4 +1,4 @@
-"""Bounded, opt-in updates for an exact RAC build without object versions.
+"""Bounded updates for an exact RAC build without object versions.
 
 This is not compare-and-swap. Operators must serialize other writers. The
 caller holds the local Salt writer lock, validates desired fields and gets
@@ -25,21 +25,31 @@ _ALLOWED = {
 }
 
 
-def _check_identity(mode, before, cluster):
+def _write_blocker(client, mode, before, cluster, changes):
+    """Return a preview-only reason. Contradictions and RAC errors still fail."""
     if "cluster" in before and canonical_id(before["cluster"]) != canonical_id(cluster):
         raise SettingsError("RAC_IDENTITY_CONFLICT: unexpected cluster")
+    if not changes.keys() <= _ALLOWED[mode]:
+        return "RAC_UNSUPPORTED: unverified field in unversioned update"
     if mode == "infobase":
         if before.get("dbms", "").casefold() != "postgresql" or not all(
             before.get(k) for k in ("db-server", "db-name", "db-user")
         ):
-            raise SettingsError("IB_SCOPE: auto requires a complete PostgreSQL binding")
-        return
-    host = "host" if mode == "cluster" else "agent-host"
-    ports = ("port",) if mode == "cluster" else ("agent-port", "cluster-port")
-    if not before.get(host) or not all(
-        _valid_port(before.get(key, "")) for key in ports
+            return "IB_SCOPE: auto requires a complete PostgreSQL binding"
+    else:
+        host = "host" if mode == "cluster" else "agent-host"
+        ports = ("port",) if mode == "cluster" else ("agent-port", "cluster-port")
+        if not before.get(host) or not all(
+            _valid_port(before.get(key, "")) for key in ports
+        ):
+            return "RAC_IDENTITY_CONFLICT: incomplete server endpoint"
+    if (
+        sys.platform != "linux"
+        or client.run(["--version"]).strip() != _BUILD
+        or client.run(["agent", "version"]).strip() != _BUILD
     ):
-        raise SettingsError("RAC_IDENTITY_CONFLICT: incomplete server endpoint")
+        return "RAC_BUILD: auto requires Linux RAC and agent 8.3.27.1559 for unversioned updates"
+    return None
 
 
 def _valid_port(value):
@@ -55,17 +65,11 @@ def plain_update(client, mode, cluster, flags, write_auth, before, changes, test
     """Perform at most one partial update, comparing all fields privately."""
     if before["data-version"] is not None:
         raise SettingsError("RAC_VERSION_REQUIRED: never discard a version")
-    if not changes.keys() <= _ALLOWED[mode]:
-        raise SettingsError("RAC_UNSUPPORTED: unverified field in unversioned update")
-    _check_identity(mode, before, cluster)
-    if (
-        sys.platform != "linux"
-        or client.run(["--version"]).strip() != _BUILD
-        or client.run(["agent", "version"]).strip() != _BUILD
-    ):
-        raise SettingsError(
-            "RAC_BUILD: auto requires Linux RAC and agent 8.3.27.1559 for unversioned updates"
-        )
+    blocker = _write_blocker(client, mode, before, cluster, changes)
+    if blocker is not None:
+        if test:
+            return {**changes, "plan_only": True}
+        raise SettingsError(blocker)
     result = {**changes, "unversioned": True}
     if test:
         return result

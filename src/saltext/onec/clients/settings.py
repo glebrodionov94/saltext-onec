@@ -104,7 +104,7 @@ def _manage(
     settings,
     test,
     expected_data_version=None,
-    write_policy="strict",
+    write_policy="auto",
     expected_endpoint=None,
 ):
     _policy(write_policy, test)
@@ -170,7 +170,7 @@ def server_managed(
     auth=None,
     test=True,
     expected_data_version=None,
-    write_policy="strict",
+    write_policy="auto",
     expected_agent_host=None,
     expected_agent_port=None,
 ):
@@ -207,7 +207,7 @@ def cluster_managed(
     agent_auth=None,
     test=True,
     expected_data_version=None,
-    write_policy="strict",
+    write_policy="auto",
 ):
     """Change an existing cluster with an agent credential, not a cluster credential."""
     return _manage(

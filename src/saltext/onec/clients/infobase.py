@@ -205,7 +205,7 @@ def infobase_present(
     license_distribution=None,
     verify_delays=None,
     dbms="PostgreSQL",
-    write_policy="strict",
+    write_policy="auto",
 ):
     """Register an IB or create its database explicitly. Never repoint an existing IB."""
     _policy(write_policy, test)
@@ -530,7 +530,7 @@ def update(
     infobase=None,
     test=True,
     expected_data_version=None,
-    write_policy="strict",
+    write_policy="auto",
 ):
     _policy(write_policy, test)
     desired = _properties(

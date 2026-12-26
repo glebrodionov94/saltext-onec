@@ -147,12 +147,14 @@ def test_legacy_registration_must_match(cli, bad):
 
 @pytest.mark.parametrize("managed", [False, True])
 def test_no_unversioned_update_even_for_existing_ib(cli, managed):
-    cli.run.side_effect = [REG, refused(), INFO] * 2
+    cli.run.side_effect = [REG, refused(), INFO] * 3
     fn = api.update if managed else api.ensure
     args = dict(name="demo", cluster=C) if managed else ARGS
     args = {**args, "scheduled_jobs_deny": False}
     assert fn(**args, test=True)["plan_only"] is True
     with pytest.raises(SettingsError, match="RAC_VERSION_REQUIRED"):
+        fn(**args, test=False, write_policy="strict")
+    with pytest.raises(SettingsError, match="IB_SCOPE"):
         fn(**args, test=False)
     assert all(c.args[0][1] in ("summary", "info") for c in cli.run.call_args_list)
 

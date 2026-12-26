@@ -14,18 +14,28 @@ def present(
     cluster=None,
     auth=None,
     bootstrap=False,
-    read_only=False,
+    read_only=None,
     os_user=None,
     profile=None,
     connection=None,
+    write_policy="auto",
+    auth_methods=None,
 ):
     """Ensure the named administrator exists without rotating its password.
 
     Set ``scope`` to ``cluster`` or to ``agent`` without a cluster UUID.
     For password access, ``credential`` names a Pillar entry whose user must
     match ``name``; ``auth`` identifies the existing writer. Reserve ``bootstrap``
-    for the first administrator. Cluster read-only requests are refused.
+    for the first password administrator. ``os_user`` binds an existing OS
+    identity; provide both inputs with ``auth_methods: [pwd, os]`` for dual
+    access. Omitted ``read_only`` preserves an existing role. Cluster
+    read-only requests are refused.
     ``test=True`` checks the list without granting access.
+
+    ``write_policy=auto`` prefers versioned writes; only Linux RAC and
+    agent 8.3.27.1559 allow baseline writes without a version. Require
+    exclusive administration there. Use ``strict`` to require versions,
+    or ``read_only`` for test mode only.
 
     .. code-block:: yaml
 
@@ -39,13 +49,26 @@ def present(
     return _apply(__salt__, __opts__, "onec_admin.ensure", locals(), scope="admin")
 
 
-def absent(name, scope=None, cluster=None, auth=None, profile=None, connection=None):
+def absent(
+    name,
+    scope=None,
+    cluster=None,
+    auth=None,
+    profile=None,
+    connection=None,
+    write_policy="auto",
+):
     """Remove the named administrator from one explicit scope.
 
     Use ``scope: cluster`` or ``scope: agent`` without a cluster UUID.
     Set ``auth`` to the Pillar reference for another writable administrator.
     Removal revokes access; the caller and last writer are protected.
     ``test=True`` checks the administrator list without removing anyone.
+
+    ``write_policy=auto`` prefers versioned writes; only Linux RAC and
+    agent 8.3.27.1559 allow baseline writes without a version. Require
+    exclusive administration there. Use ``strict`` to require versions,
+    or ``read_only`` for test mode only.
 
     .. code-block:: yaml
 

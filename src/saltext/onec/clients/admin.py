@@ -3,7 +3,9 @@
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.validation import _test, _text
+from saltext.onec.utils.validation import write_policy as _policy
 
+from . import admin_plain
 from .common import _cluster, _named, _pick, _remove_once, _snapshot, _version
 
 
@@ -18,6 +20,14 @@ def _admins(client, cluster, ref, *, allow_plain=False):
         "trailer",
         allow_plain=allow_plain,
     )
+    for row in rows:
+        if (
+            row.get("scope", scope) != scope
+            or ("cluster" in row and (cluster is None or row["cluster"] != cluster))
+            or ("read-only" in row and row["read-only"] not in ("yes", "no"))
+            or ("auth" in row and not _methods(row))
+        ):
+            raise _Invalid("ADMIN_SCHEMA: inconsistent administrator inventory")
     return rows, v, flags
 
 
@@ -26,15 +36,25 @@ def _peers(rows, name):
     return {row["name"]: row for row in rows if row["name"] != name}
 
 
-def _other_writer(client, rows, ref, name):
+def _methods(row):
+    """Accept either RAC delimiter, never mixed or duplicated methods."""
+    value = row.get("auth", "")
+    methods = value.split("|" if "|" in value else ",")
+    tokens = frozenset(methods)
+    if len(tokens) != len(methods) or not tokens <= {"pwd", "os", "public-key"}:
+        return frozenset()
+    return tokens
+
+
+def _other_writer(client, rows, ref, name, *, plain=False):
     if not ref:
         return False
     caller = client.credentials(ref)[0].casefold()
     return caller != name.casefold() and any(
         row["name"].casefold() == caller
-        and row.get("read-only") == "no"
+        and (plain or row.get("read-only") == "no")
         # Allow lists without auth, but never count explicit OS-only access.
-        and ("auth" not in row or "pwd" in row["auth"].split(","))
+        and ((not plain and "auth" not in row) or "pwd" in _methods(row))
         for row in rows
     )
 
@@ -65,44 +85,70 @@ def admin_present(
     auth=None,
     bootstrap=False,
     test=True,
-    read_only=False,
+    read_only=None,
     os_user=None,
+    write_policy="auto",
+    auth_methods=None,
 ):
-    """Ensure a password administrator exists. Never rotate existing credentials."""
+    """Ensure a compatible administrator exists; do not rotate credentials."""
     scope = "agent" if cluster is None else "cluster"
-    _test(test)
+    _policy(write_policy, test)
     _text(name)
-    access = "yes" if _test(read_only) else "no"
+    if read_only is not None:
+        _test(read_only)
+    access = "yes" if read_only else "no"
     if scope == "cluster" and read_only:
         raise _Invalid(
             "READ_ONLY_UNVERIFIED: RAC does not reliably preserve cluster read-only; registration blocked"
         )
-    method = "pwd" if os_user is None else "os"
-    if method == "pwd":
+    if auth_methods is None:
+        auth_methods = ["pwd"] if os_user is None else ["os"]
+    if (
+        not isinstance(auth_methods, list)
+        or not auth_methods
+        or any(m not in ("pwd", "os") for m in auth_methods)
+        or len(set(auth_methods)) != len(auth_methods)
+    ):
+        raise _Invalid(
+            "ADMIN_METHOD: use a nonempty list of distinct pwd and/or os methods"
+        )
+    methods = frozenset(auth_methods)
+    if ("pwd" in methods) != (credential is not None) or ("os" in methods) != (
+        os_user is not None
+    ):
+        raise _Invalid(
+            "ADMIN_METHOD: credential and os_user must match the requested methods"
+        )
+    if bootstrap and methods != {"pwd"}:
+        raise _Invalid("Use a distinct OS administrator after password bootstrap")
+    identity = ["--auth=" + ",".join(m for m in ("pwd", "os") if m in methods)]
+    if credential is not None:
         user, pwd = client.credentials(credential)
         if user != name:
             raise _Invalid("Credential must match requested administrator")
-        identity = "--pwd=" + pwd
-    else:
-        if credential is not None or bootstrap:
-            raise _Invalid("Use a distinct OS administrator after password bootstrap")
-        identity = "--os-user=" + _text(os_user)
+        identity.append("--pwd=" + pwd)
+    if os_user is not None:
+        identity.append("--os-user=" + _text(os_user))
 
-    def matches(row):
+    def matches(row, *, created=False):
         return (
             row
-            and method in row.get("auth", "").split(",")
-            and row.get("read-only") == access
+            and _methods(row) == methods
             and (
-                os_user is None
-                or row.get("os-user", "").casefold() == os_user.casefold()
+                v is None
+                or (read_only is None and not created and not bootstrap)
+                or row.get("read-only") == access
             )
+            and (os_user is None or row.get("os-user", "") == os_user)
         )
+
+    def load(ref):
+        return _admins(client, cluster, ref, allow_plain=write_policy == "auto")
 
     ref = auth
     if _test(bootstrap):
         try:
-            rows, v, flags = _admins(client, cluster, None)
+            rows, v, flags = load(None)
             if rows:
                 raise _Invalid("Unexpected anonymous non-empty admin list")
             ref = None
@@ -113,11 +159,17 @@ def admin_present(
             }:
                 raise
             ref = auth if auth is not None else credential
-            rows, v, flags = _admins(client, cluster, ref)
+            rows, v, flags = load(ref)
             if not rows:
                 raise _Invalid("Bootstrap requires a confirmed anonymous empty list")
     else:
-        rows, v, flags = _admins(client, cluster, ref)
+        rows, v, flags = load(ref)
+    if v is None:
+        admin_plain.qualify(client, rows)
+        if read_only:
+            raise _Invalid(
+                "RAC_UNSUPPORTED: read-only administrator access is unavailable on this build"
+            )
     existing = _named(rows, name)
     if existing:
         if not matches(existing):
@@ -129,40 +181,72 @@ def admin_present(
         raise _Invalid("Refusing read-only first administrator")
     if not rows and not bootstrap:
         raise _Invalid("Explicit bootstrap required for first administrator")
-    if rows and not _other_writer(client, rows, ref, name):
+    if rows and not _other_writer(client, rows, ref, name, plain=v is None):
         raise _Invalid("Existing writable administrator required")
+    changes = {"added": name, "scope": scope}
+    if v is None:
+        changes["unversioned"] = True
+        if not test:
+            login = (
+                ([_cluster(cluster)] if cluster is not None else [])
+                + client.auth(credential, scope)
+                if credential is not None
+                else None
+            )
+            after = admin_plain.change(
+                client,
+                scope,
+                flags,
+                rows,
+                name,
+                register=identity,
+                first_auth=login if not rows else None,
+            )
+            if not matches(after.get(name), created=True):
+                raise _Failed("ADMIN_UNCONFIRMED: Administrator not confirmed")
+            if rows and login is not None:
+                admin_plain.confirm_password(client, scope, login, after)
+        return changes
     args = [
         scope,
         "admin",
         "register",
         *flags,
         "--name=" + name,
-        "--auth=" + method,
-        identity,
+        *identity,
         "--read-only=" + access,
         _version(v),
     ]
-    changes = {"added": name, "scope": scope}
     if not test:
         try:
             client.run(args)
         except _Failed:
             changes["reconciled_after_error"] = True
         after, found = _readback(client, cluster, ref if rows else credential, name)
-        if not matches(found) or _peers(after, name) != _peers(rows, name):
+        if not matches(found, created=True) or _peers(after, name) != _peers(
+            rows, name
+        ):
             raise _Failed("ADMIN_UNCONFIRMED: Administrator not confirmed")
     return changes
 
 
-def admin_absent(client, name, cluster=None, auth=None, test=True):
+def admin_absent(client, name, cluster=None, auth=None, test=True, write_policy="auto"):
     """Remove a different administrator; protect the last writer and caller."""
     scope = "agent" if cluster is None else "cluster"
-    rows, v, flags = _admins(client, cluster, auth)
-    if not _named(rows, _text(name)):
+    _policy(write_policy, test)
+    _text(name)
+    rows, v, flags = _admins(client, cluster, auth, allow_plain=write_policy == "auto")
+    if v is None:
+        admin_plain.qualify(client, rows)
+    if not _named(rows, name):
         return {}
-    if not _other_writer(client, rows, auth, name):
+    if not _other_writer(client, rows, auth, name, plain=v is None):
         raise _Invalid("Refusing to remove current or last writable administrator")
-    if not _test(test):
+    if v is None:
+        if not test:
+            admin_plain.change(client, scope, flags, rows, name)
+        return {"removed": name, "scope": scope, "unversioned": True}
+    if not test:
         status = _remove_once(
             client,
             [scope, "admin", "remove", *flags, "--name=" + name, _version(v)],

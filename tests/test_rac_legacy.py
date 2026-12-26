@@ -121,7 +121,7 @@ def test_server_preview_is_not_permission_to_write():
     args = (client, C, S, {"connections-limit": 3})
     assert settings.server_managed(*args, test=True)["plan_only"] is True
     with pytest.raises(transport.CommandError, match="RAC_VERSION_REQUIRED"):
-        settings.server_managed(*args, test=False)
+        settings.server_managed(*args, test=False, write_policy="strict")
     assert len(client.calls) == 3
 
 
@@ -227,7 +227,7 @@ def test_8327_lifetime_refusal_never_sends_partial_rename(rename):
     with pytest.raises(transport.SettingsError, match="LIFETIME_UNVERIFIED"):
         settings.cluster_managed(client, C, desired, test=True)
     with pytest.raises(transport.VersionFlagUnsupported, match="RAC_VERSION_REQUIRED"):
-        settings.cluster_managed(client, C, desired, test=False)
+        settings.cluster_managed(client, C, desired, test=False, write_policy="strict")
     plain = ["cluster", "info", "--cluster=" + C]
     guarded = [*plain, "--get-data-version"]
     assert client.calls == [guarded, plain, guarded]

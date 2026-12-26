@@ -113,7 +113,6 @@ def verify(cluster, server):
             SettingsError,
             "LIFETIME_UNVERIFIED",
             cluster=cluster,
-            write_policy="auto",
         )
 
     for mode, update, ref, desired in (
@@ -139,6 +138,7 @@ def verify(cluster, server):
             False,
             VersionFlagUnsupported,
             "RAC_VERSION_REQUIRED",
+            write_policy="strict",
             **ref,
         )
         refused(
@@ -164,17 +164,14 @@ def verify(cluster, server):
             assert diff
             after = {**before, mode: {**before[mode], **expected}}
             for dry in (True, False):
-                result = update(**ref, settings=settings, write_policy="auto", test=dry)
+                result = update(**ref, settings=settings, test=dry)
                 assert result.get("unversioned") is True
                 assert {
                     k: v for k, v in result.items() if k != "unversioned"
                 } == diff, result
                 assert snapshot() == (before if dry else after)
             for dry in (True, False):
-                assert (
-                    update(**ref, settings=settings, write_policy="auto", test=dry)
-                    == {}
-                )
+                assert update(**ref, settings=settings, test=dry) == {}
                 assert snapshot() == after
             before = after
         assert snapshot() == initial
