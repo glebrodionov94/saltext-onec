@@ -220,3 +220,36 @@ def test_legacy_read_failure_is_not_empty(cli):
     with pytest.raises(CommandError, match="RAC_AUTH"):
         read(False)
     assert cli.call_count == 3
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+@pytest.mark.parametrize("active", ["no", "yes"])
+def test_windows_server_setting_validates_but_does_not_publish_activation(
+    cli, snapshot, active
+):
+    # Sanitized 8.5.1.1423 shape. A fresh setting returned active=no.
+    raw = (
+        f"setting : {ID}\r\nservice-name : LicenseService\r\ninfobase-name : \r\n"
+        f"service-data-dir : C:\\private\\data\r\nactive : {active}\r\n"
+    )
+    cli.side_effect = [CommandError(UNSUPPORTED), HELP, raw]
+    result = read(snapshot)
+    expected = [{"setting": ID, "service_name": "LicenseService", "infobase_name": ""}]
+    assert result == (
+        {"settings": expected, "data_version": None} if snapshot else expected
+    )
+    assert cli.call_count == 3
+
+
+@pytest.mark.parametrize("active", ["", "private", "no\nactive : yes", "1"])
+def test_reject_invalid_legacy_activation_in_peer(cli, active):
+    peer = ROW.replace(ID, S).replace("ERP", "Peer")
+    cli.side_effect = [
+        CommandError(UNSUPPORTED),
+        HELP,
+        ROW + "\n" + peer + f"active : {active}\n",
+    ]
+    with pytest.raises(SettingsError) as error:
+        read(True)
+    assert "private" not in str(error.value)
+    assert cli.call_count == 3

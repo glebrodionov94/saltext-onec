@@ -160,6 +160,8 @@ def test_revalidate_between_steps(fake):
     [
         row(extra="pwd : private\n"),
         ONE + row(B),
+        ONE + row(A, action="auto"),
+        ONE + "data-version : abcdef12\n",
         row(kind="001"),
         row(priority="07"),
         ONE.replace("object-type : ", "object-variant : connection"),

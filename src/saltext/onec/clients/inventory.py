@@ -37,12 +37,15 @@ def _legacy_server_settings(client, flags):
         "service-name",
         "infobase-name",
         "service-data-dir",
+        "active",
         "cluster",
         "server",
     }
     seen = set()
     for row in data:
-        if row.keys() - allowed:
+        if row.keys() - allowed or (
+            "active" in row and row["active"] not in ("yes", "no")
+        ):
             raise SettingsError("SERVICE_SCHEMA: unsupported legacy inventory")
         _check_setting_scope(row, flags)
         service = _text(row.get("service-name"))

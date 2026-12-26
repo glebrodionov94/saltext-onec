@@ -1,4 +1,4 @@
-"""Synthetic legacy TNF inventory; no non-empty Windows capture is available."""
+"""Legacy TNF inventory, including sanitized Windows 8.5.1.1423 examples."""
 
 from unittest.mock import Mock, call
 
@@ -285,3 +285,40 @@ def test_legacy_type_is_not_a_write_option():
             client, C, S, [{"object-type": "001", "rule-type": "auto"}], test=False
         )
     client.run.assert_not_called()
+
+
+def test_windows_rule_pair_preserves_priority_and_selectors(monkeypatch):
+    # Sanitized 8.5.1.1423 rows; no activation field or numeric service ID.
+    raw = (
+        f"rule : {Y}\r\nobject-type : LicenseService\r\ninfobase-name : \r\n"
+        "rule-type : always\r\napplication-ext : \r\npriority : 7\r\n\r\n"
+        f"rule : {X}\r\nobject-type : \r\ninfobase-name : Trial\r\n"
+        "rule-type : never\r\napplication-ext : \r\npriority : 3\r\n"
+    )
+    client = client_for(unsupported(), raw, unsupported(), raw, unsupported())
+    monkeypatch.setattr(onec_rule, "_client", lambda profile: client)
+    expected = [
+        dict(
+            rule=Y,
+            object_type="LicenseService",
+            infobase_name="",
+            rule_type="always",
+            application_ext="",
+            priority="7",
+        ),
+        dict(
+            rule=X,
+            object_type="",
+            infobase_name="Trial",
+            rule_type="never",
+            application_ext="",
+            priority="3",
+        ),
+    ]
+    assert onec_rule.list_(C, S) == expected
+    assert onec_rule.info(C, S, X) == expected[1]
+    with pytest.raises(transport.VersionFlagUnsupported):
+        onec_rule.pending(C, S)
+    assert client.run.call_args_list == [call(VERSIONED), call(LIST)] * 2 + [
+        call(VERSIONED)
+    ]
