@@ -17,6 +17,7 @@ def managed(
     auth=None,
     profile=None,
     expected_data_version=None,
+    connection=None,
 ):
     """Manage an existing worker by UUID or host and agent port."""
     return _apply(
@@ -38,6 +39,7 @@ def present(
     settings=None,
     auth=None,
     profile=None,
+    connection=None,
 ):
     """Register a working server by host and agent port, never replacing it."""
     params = locals().copy()
@@ -46,7 +48,9 @@ def present(
     return _apply(__salt__, __opts__, "onec_server.ensure", params, label_only=True)
 
 
-def absent(name, server, confirm, cluster=None, auth=None, profile=None):
+def absent(
+    name, server, confirm, cluster=None, auth=None, profile=None, connection=None
+):
     """Unregister a specific idle working server; confirm must match its UUID."""
     return _apply(__salt__, __opts__, "onec_server.remove", locals(), label_only=True)
 
@@ -59,6 +63,7 @@ def enabled(
     agent_port=None,
     auth=None,
     profile=None,
+    connection=None,
 ):
     """Keep the selected working server enabled."""
     return _apply(
@@ -79,6 +84,7 @@ def disabled(
     agent_port=None,
     auth=None,
     profile=None,
+    connection=None,
 ):
     """Keep the selected working server disabled."""
     return _apply(

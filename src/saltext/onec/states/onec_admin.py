@@ -17,11 +17,12 @@ def present(
     read_only=False,
     os_user=None,
     profile=None,
+    connection=None,
 ):
     """Create an administrator in one explicit scope."""
     return _apply(__salt__, __opts__, "onec_admin.ensure", locals(), scope="admin")
 
 
-def absent(name, scope=None, cluster=None, auth=None, profile=None):
+def absent(name, scope=None, cluster=None, auth=None, profile=None, connection=None):
     """Ensure absence of the specified administrator."""
     return _apply(__salt__, __opts__, "onec_admin.remove", locals(), scope="admin")

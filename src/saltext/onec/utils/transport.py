@@ -84,8 +84,103 @@ def _named(cfg, profile):
     return entry
 
 
-def connection(opts, profile=None):
-    cfg = opts.get("onec", {})
+def windows_encoding(codepage):
+    try:
+        return {65001: "utf-8-sig", 866: "cp866", 1251: "cp1251"}[codepage]
+    except KeyError:
+        raise SettingsError(
+            "CONNECTION_ENCODING: specify encoding for this Windows code page"
+        ) from None
+
+
+def _default_encoding():
+    if os.name != "nt":
+        return "utf-8-sig"
+    import ctypes
+
+    try:
+        kernel = ctypes.windll.kernel32
+        codepage = kernel.GetConsoleOutputCP() or kernel.GetOEMCP()
+    except (OSError, AttributeError):
+        raise SettingsError(
+            "CONNECTION_ENCODING: specify encoding explicitly"
+        ) from None
+    return windows_encoding(codepage)
+
+
+class _Selection:
+    """Private call-local handle. Resolve only on first use, inside the writer lock."""
+
+    def __init__(self, inline):
+        self.inline = inline
+        self.resolved = None
+        self.tool = None
+
+    def get(self, opts, tool):
+        if self.resolved is None:
+            if self.inline is None and "onec" in opts:
+                self.resolved = _configured(opts["onec"], None)
+            else:
+                self.resolved = _discover(self.inline or {}, tool)
+            self.tool = tool
+        if tool != self.tool:
+            raise SettingsError("CONNECTION_CONFLICT: different tools in one operation")
+        return self.resolved
+
+
+def bind(opts, profile, connection):
+    """Carry a single selection through internal Salt calls via the profile slot."""
+    if connection is None:
+        if profile is not None or "onec" in opts:
+            return profile
+        return _Selection(None)
+    if profile is not None:
+        raise SettingsError("CONNECTION_CONFLICT: use either connection or profile")
+    if not isinstance(connection, Mapping):
+        raise SettingsError("CONNECTION_INVALID: expected mapping")
+    cfg = dict(connection)
+    if set(cfg) - {
+        "bin_dir",
+        "platform_version",
+        "ras",
+        "encoding",
+        "timeout",
+        "max_output_bytes",
+    }:
+        raise SettingsError("CONNECTION_INVALID: unsupported key")
+    if "platform_version" in cfg and "bin_dir" in cfg:
+        raise SettingsError(
+            "CONNECTION_CONFLICT: use either platform_version or bin_dir"
+        )
+    for key in ("bin_dir", "platform_version"):
+        if key in cfg and (not isinstance(cfg[key], str) or not cfg[key]):
+            raise SettingsError("CONNECTION_INVALID: nonempty selector required")
+    return _Selection(cfg)
+
+
+def _discover(settings, tool):
+    from . import discovery
+
+    cfg = dict(settings)
+    version = cfg.pop("platform_version", None)
+    directory = cfg.pop("bin_dir", None)
+    if "encoding" not in cfg:
+        cfg["encoding"] = _default_encoding()
+    cfg["bin_dir"] = str(
+        discovery.select(tool, platform_version=version, bin_dir=directory)
+    )
+    return _configured(cfg, None)
+
+
+def connection(opts, profile=None, *, tool="rac"):
+    if isinstance(profile, _Selection):
+        return profile.get(opts, tool)
+    if profile is None and "onec" not in opts:
+        return _discover({}, tool)
+    return _configured(opts.get("onec", {}), profile)
+
+
+def _configured(cfg, profile):
     if not isinstance(cfg, Mapping):
         raise SettingsError("PROFILE_INVALID: expected mapping")
     if "profiles" in cfg or "default_profile" in cfg:

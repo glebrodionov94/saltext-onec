@@ -7,6 +7,7 @@ from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.utils.normalization import options as _options
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.parser import canonical_id as _id
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_server"
@@ -19,13 +20,15 @@ def _client(profile):
     return _Client(__opts__, __pillar__, profile)
 
 
-def list_(cluster, auth=None, profile=None):
+def list_(cluster, auth=None, profile=None, connection=None):
     """List registered working servers."""
+    profile = _bind(__opts__, profile, connection)
     return _public(_settings.servers(_client(profile), cluster, auth))
 
 
-def info(cluster, server, auth=None, profile=None):
+def info(cluster, server, auth=None, profile=None, connection=None):
     """Return the identified server and its current version."""
+    profile = _bind(__opts__, profile, connection)
     client = _client(profile)
     row = _one(
         client,
@@ -57,8 +60,10 @@ def update(
     profile=None,
     test=True,
     expected_data_version=None,
+    connection=None,
 ):
     """Reconcile only named settings on an existing worker."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
             _settings.server_managed(
@@ -82,8 +87,10 @@ def ensure(
     settings=None,
     profile=None,
     test=True,
+    connection=None,
 ):
     """Register a normal working server, refusing configuration drift."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
             _lifecycle.present(
@@ -99,24 +106,29 @@ def ensure(
         )
 
 
-def remove(cluster, server, confirm, auth=None, profile=None, test=True):
+def remove(
+    cluster, server, confirm, auth=None, profile=None, test=True, connection=None
+):
     """Unregister an idle secondary server by confirmed UUID."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
             _lifecycle.absent(_client(profile), cluster, server, confirm, auth, test)
         )
 
 
-def enable(cluster, server, auth=None, profile=None, test=True):
+def enable(cluster, server, auth=None, profile=None, test=True, connection=None):
     """Enable the specified working server without terminating sessions."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
             _lifecycle.enabled(_client(profile), cluster, server, auth, test)
         )
 
 
-def disable(cluster, server, auth=None, profile=None, test=True):
+def disable(cluster, server, auth=None, profile=None, test=True, connection=None):
     """Disable the specified working server without terminating sessions."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _public(
             _lifecycle.disabled(_client(profile), cluster, server, auth, test)

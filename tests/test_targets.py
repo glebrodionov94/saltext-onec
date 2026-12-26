@@ -57,7 +57,9 @@ class Targets(unittest.TestCase):
             result = func()
             self.assertTrue(result["result"], result)
             self.assertIn(C, result["comment"])
-            self.listing.assert_called_once_with()
+            selection = self.call.call_args.kwargs["profile"]
+            self.listing.assert_called_once_with(profile=selection)
+            self.assertIs(self.listing.call_args.kwargs["profile"], selection)
             self.assertEqual(self.call.call_args.kwargs["cluster"], C)
         self.assertTrue(legacy.cluster_named("demo")["result"])
         self.assertEqual(self.call.call_args.args[0], C)

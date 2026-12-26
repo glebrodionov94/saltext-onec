@@ -5,6 +5,7 @@ from saltext.onec.utils.targets import resolve as _resolve
 from saltext.onec.utils.targets import worker as _worker
 from saltext.onec.utils.transport import CommandError as _CommandError
 from saltext.onec.utils.transport import SettingsError as _SettingsError
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.writer import state_call as _state_call
 
 __virtualname__ = "onec_rac"
@@ -18,6 +19,9 @@ def _state(fn, label, **params):
 
 def _apply(fn, label, params):
     ret = {"name": label, "result": False, "changes": {}, "comment": ""}
+    params["profile"] = _bind(
+        __opts__, params.get("profile"), params.pop("connection", None)
+    )
     test = __opts__.get("test", True)
     default_scope = (
         "agent"
@@ -95,12 +99,21 @@ def _apply(fn, label, params):
 
 
 def admin_present(
-    name, credential, cluster=None, auth=None, bootstrap=False, scope=None, profile=None
+    name,
+    credential,
+    cluster=None,
+    auth=None,
+    bootstrap=False,
+    scope=None,
+    profile=None,
+    connection=None,
 ):
     return _state("admin_present", name, **locals())
 
 
-def admin_absent(name, cluster=None, auth=None, scope=None, profile=None):
+def admin_absent(
+    name, cluster=None, auth=None, scope=None, profile=None, connection=None
+):
     return _state("admin_absent", name, **locals())
 
 
@@ -118,11 +131,14 @@ def infobase_present(
     auth=None,
     profile=None,
     license_distribution=None,
+    connection=None,
 ):
     return _state("infobase_present", name, **locals())
 
 
-def infobase_absent(name, cluster=None, infobase=None, auth=None, profile=None):
+def infobase_absent(
+    name, cluster=None, infobase=None, auth=None, profile=None, connection=None
+):
     return _state("infobase_absent", name, **locals())
 
 
@@ -136,6 +152,7 @@ def rules_managed(
     profile=None,
     agent_host=None,
     agent_port=None,
+    connection=None,
 ):
     return _state(
         "rules_managed",
@@ -146,6 +163,7 @@ def rules_managed(
         prune=prune,
         auth=auth,
         profile=profile,
+        connection=connection,
         agent_host=agent_host,
         agent_port=agent_port,
     )
@@ -160,6 +178,7 @@ def server_managed(
     profile=None,
     agent_host=None,
     agent_port=None,
+    connection=None,
 ):
     return _state(
         "server_managed",
@@ -169,12 +188,15 @@ def server_managed(
         settings=settings,
         auth=auth,
         profile=profile,
+        connection=connection,
         agent_host=agent_host,
         agent_port=agent_port,
     )
 
 
-def cluster_managed(name, cluster=None, settings=None, agent_auth=None, profile=None):
+def cluster_managed(
+    name, cluster=None, settings=None, agent_auth=None, profile=None, connection=None
+):
     return _state(
         "cluster_managed",
         name,
@@ -182,4 +204,5 @@ def cluster_managed(name, cluster=None, settings=None, agent_auth=None, profile=
         settings=settings,
         agent_auth=agent_auth,
         profile=profile,
+        connection=connection,
     )

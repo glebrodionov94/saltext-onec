@@ -18,6 +18,7 @@ def present(
     expected_data_version=None,
     auth=None,
     profile=None,
+    connection=None,
 ):
     """Ensure pending settings for one named infobase."""
     return _apply(
@@ -36,6 +37,7 @@ def managed(
     expected_data_version=None,
     auth=None,
     profile=None,
+    connection=None,
 ):
     """Reconcile a pending setting without creating one."""
     return _apply(
@@ -54,6 +56,7 @@ def absent(
     server=None,
     auth=None,
     profile=None,
+    connection=None,
 ):
     """Remove one confirmed pending setting by UUID and version."""
     return _apply(

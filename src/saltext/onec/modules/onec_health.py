@@ -3,6 +3,7 @@
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.transport import CommandError as _CommandError
 from saltext.onec.utils.transport import SettingsError as _SettingsError
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.validation import _test
 from saltext.onec.utils.writer import status as _status
 
@@ -53,11 +54,17 @@ def _legacy_main(servers, uid, auth, profile):
 
 
 def check(
-    cluster=None, auth=None, agent_auth=None, profile=None, require_same_version=False
+    cluster=None,
+    auth=None,
+    agent_auth=None,
+    profile=None,
+    require_same_version=False,
+    connection=None,
 ):
     """Report reachable RAC, RAS and at least one active central server, failing closed."""
     result = {"healthy": False, "stage": "local"}
     try:
+        profile = _bind(__opts__, profile, connection)
         _test(require_same_version)
         result["rac_version"] = __salt__["onec.version"](tool="rac", profile=profile)
         result["stage"] = "agent"

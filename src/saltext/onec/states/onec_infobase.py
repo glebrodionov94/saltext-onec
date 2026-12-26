@@ -23,6 +23,7 @@ def present(
     profile=None,
     dbms="PostgreSQL",
     verify_delays=None,
+    connection=None,
 ):
     """Register a database or reconcile explicitly managed properties."""
     return _apply(__salt__, __opts__, "onec_infobase.ensure", locals())
@@ -39,11 +40,12 @@ def managed(
     infobase=None,
     profile=None,
     expected_data_version=None,
+    connection=None,
 ):
     """Manage an existing registration, never create a new database."""
     return _apply(__salt__, __opts__, "onec_infobase.update", locals())
 
 
-def absent(name, infobase, cluster=None, auth=None, profile=None):
+def absent(name, infobase, cluster=None, auth=None, profile=None, connection=None):
     """Unregister by verified name and UUID. No DROP DATABASE."""
     return _apply(__salt__, __opts__, "onec_infobase.unregister", locals())

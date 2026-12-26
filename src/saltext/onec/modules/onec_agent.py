@@ -8,6 +8,7 @@ from saltext.onec.utils.normalization import options as _options
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.parser import _blocks
 from saltext.onec.utils.transport import SettingsError as _Invalid
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.validation import _test
 from saltext.onec.utils.writer import writer as _writer
 
@@ -35,13 +36,15 @@ def _read(client, auth):
     }
 
 
-def info(auth=None, profile=None):
+def info(auth=None, profile=None, connection=None):
     """Read remote agent endpoint and authentication limits."""
+    profile = _bind(__opts__, profile, connection)
     return _public(_read(_client(profile), auth))
 
 
-def version(auth=None, profile=None):
+def version(auth=None, profile=None, connection=None):
     """Read the remote agent version, not local RAC version."""
+    profile = _bind(__opts__, profile, connection)
     client = _client(profile)
     value = client.run(["agent", "version", *client.auth(auth, "agent")]).strip()
     if not _VERSION.fullmatch(value):
@@ -49,8 +52,9 @@ def version(auth=None, profile=None):
     return value
 
 
-def update(settings, auth=None, profile=None, test=True):
+def update(settings, auth=None, profile=None, test=True, connection=None):
     """Reconcile explicit positive integer authentication limits."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         _test(test)
         spec = _options(settings)

@@ -4,6 +4,7 @@ from saltext.onec.clients import admin as _admin
 from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.transport import SettingsError as _Invalid
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_admin"
@@ -21,8 +22,9 @@ def _check(scope, cluster):
         raise _Invalid("Specify scope=agent without cluster or scope=cluster with UUID")
 
 
-def list_(scope, cluster=None, auth=None, profile=None):
+def list_(scope, cluster=None, auth=None, profile=None, connection=None):
     """List administrators of exactly one authority."""
+    profile = _bind(__opts__, profile, connection)
     _check(scope, cluster)
     return _public(_admin.admins(_client(profile), cluster, auth))
 
@@ -38,8 +40,10 @@ def ensure(
     os_user=None,
     profile=None,
     test=True,
+    connection=None,
 ):
     """Ensure a password or OS admin. Never silently replace an existing method."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         _check(scope, cluster)
         return _admin.admin_present(
@@ -55,8 +59,11 @@ def ensure(
         )
 
 
-def remove(name, scope, cluster=None, auth=None, profile=None, test=True):
+def remove(
+    name, scope, cluster=None, auth=None, profile=None, test=True, connection=None
+):
     """Remove a different admin; keep the authenticated writer."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         _check(scope, cluster)
         return _admin.admin_absent(_client(profile), name, cluster, auth, test)

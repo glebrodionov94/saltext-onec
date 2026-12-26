@@ -8,6 +8,7 @@ from saltext.onec.clients import settings as _settings
 from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.utils.parser import rows as _rows  # noqa: F401
 from saltext.onec.utils.transport import CommandError as _Failed  # noqa: F401
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_rac"
@@ -26,15 +27,17 @@ class _Legacy(_Client):
         return _run(args, profile=self.profile)
 
 
-def servers(cluster, auth=None, profile=None):
+def servers(cluster, auth=None, profile=None, connection=None):
     """List registered working servers."""
+    profile = _bind(__opts__, profile, connection)
     return _settings.servers(
         _Legacy(__opts__, __pillar__, profile), cluster=cluster, auth=auth
     )
 
 
-def sessions(cluster, infobase=None, auth=None, profile=None):
+def sessions(cluster, infobase=None, auth=None, profile=None, connection=None):
     """List session UUIDs, optionally filtered by infobase UUID."""
+    profile = _bind(__opts__, profile, connection)
     return _session.sessions(
         _Legacy(__opts__, __pillar__, profile),
         cluster=cluster,
@@ -43,8 +46,11 @@ def sessions(cluster, infobase=None, auth=None, profile=None):
     )
 
 
-def terminate_session(cluster, session, confirm=None, auth=None, profile=None):
+def terminate_session(
+    cluster, session, confirm=None, auth=None, profile=None, connection=None
+):
     """Terminate one session only when confirm repeats the exact UUID."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
         return _session.terminate_session(
             _Legacy(__opts__, __pillar__, profile),
@@ -55,17 +61,26 @@ def terminate_session(cluster, session, confirm=None, auth=None, profile=None):
         )
 
 
-def admins(cluster=None, auth=None, profile=None):
+def admins(cluster=None, auth=None, profile=None, connection=None):
     """List agent admins, or cluster admins when cluster is set."""
+    profile = _bind(__opts__, profile, connection)
     return _admin.admins(
         _Legacy(__opts__, __pillar__, profile), cluster=cluster, auth=auth
     )
 
 
 def admin_present(
-    name, credential, cluster=None, auth=None, bootstrap=False, test=True, profile=None
+    name,
+    credential,
+    cluster=None,
+    auth=None,
+    bootstrap=False,
+    test=True,
+    profile=None,
+    connection=None,
 ):
     """Ensure a password administrator exists. Never rotate existing credentials."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _admin.admin_present(
             _Legacy(__opts__, __pillar__, profile),
@@ -78,8 +93,11 @@ def admin_present(
         )
 
 
-def admin_absent(name, cluster=None, auth=None, test=True, profile=None):
+def admin_absent(
+    name, cluster=None, auth=None, test=True, profile=None, connection=None
+):
     """Remove a different administrator; protect the last writer and caller."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _admin.admin_absent(
             _Legacy(__opts__, __pillar__, profile),
@@ -90,15 +108,17 @@ def admin_absent(name, cluster=None, auth=None, test=True, profile=None):
         )
 
 
-def infobases(cluster, auth=None, profile=None):
+def infobases(cluster, auth=None, profile=None, connection=None):
     """List registrations, not physical databases."""
+    profile = _bind(__opts__, profile, connection)
     return _infobase.infobases(
         _Legacy(__opts__, __pillar__, profile), cluster=cluster, auth=auth
     )
 
 
-def infobase_info(cluster, infobase, auth=None, profile=None):
+def infobase_info(cluster, infobase, auth=None, profile=None, connection=None):
     """Get non-secret connection identity and blocking settings."""
+    profile = _bind(__opts__, profile, connection)
     return _infobase.infobase_info(
         _Legacy(__opts__, __pillar__, profile),
         cluster=cluster,
@@ -122,8 +142,10 @@ def infobase_present(
     test=True,
     profile=None,
     license_distribution=None,
+    connection=None,
 ):
     """Register a PostgreSQL IB or create the DB explicitly. Never repoint an existing IB."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _infobase.infobase_present(
             _Legacy(__opts__, __pillar__, profile),
@@ -143,8 +165,11 @@ def infobase_present(
         )
 
 
-def infobase_absent(name, cluster, infobase, auth=None, test=True, profile=None):
+def infobase_absent(
+    name, cluster, infobase, auth=None, test=True, profile=None, connection=None
+):
     """Unregister only by matching exact name and UUID. No database destruction."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _infobase.infobase_absent(
             _Legacy(__opts__, __pillar__, profile),
@@ -156,8 +181,9 @@ def infobase_absent(name, cluster, infobase, auth=None, test=True, profile=None)
         )
 
 
-def rules(cluster, server, auth=None, profile=None):
+def rules(cluster, server, auth=None, profile=None, connection=None):
     """List rules in RAC order (position 0 first)."""
+    profile = _bind(__opts__, profile, connection)
     return _rules.rules(
         _Legacy(__opts__, __pillar__, profile),
         cluster=cluster,
@@ -167,9 +193,17 @@ def rules(cluster, server, auth=None, profile=None):
 
 
 def rules_managed(
-    cluster, server, desired, prune=False, auth=None, test=True, profile=None
+    cluster,
+    server,
+    desired,
+    prune=False,
+    auth=None,
+    test=True,
+    profile=None,
+    connection=None,
 ):
     """Reconcile ordered rules, without applying cluster-wide changes implicitly."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _rules.rules_managed(
             _Legacy(__opts__, __pillar__, profile),
@@ -182,8 +216,11 @@ def rules_managed(
         )
 
 
-def apply_rules(cluster, confirm, mode="partial", auth=None, profile=None):
+def apply_rules(
+    cluster, confirm, mode="partial", auth=None, profile=None, connection=None
+):
     """Explicit cluster-wide activation, including pending rules on other servers."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
         return _rules.apply_rules(
             _Legacy(__opts__, __pillar__, profile),
@@ -194,8 +231,11 @@ def apply_rules(cluster, confirm, mode="partial", auth=None, profile=None):
         )
 
 
-def server_managed(cluster, server, settings, auth=None, test=True, profile=None):
+def server_managed(
+    cluster, server, settings, auth=None, test=True, profile=None, connection=None
+):
     """Change only named settings on an existing server using cluster credentials."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _settings.server_managed(
             _Legacy(__opts__, __pillar__, profile),
@@ -207,8 +247,11 @@ def server_managed(cluster, server, settings, auth=None, test=True, profile=None
         )
 
 
-def cluster_managed(cluster, settings, agent_auth=None, test=True, profile=None):
+def cluster_managed(
+    cluster, settings, agent_auth=None, test=True, profile=None, connection=None
+):
     """Change an existing cluster with an agent credential, not a cluster credential."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _settings.cluster_managed(
             _Legacy(__opts__, __pillar__, profile),

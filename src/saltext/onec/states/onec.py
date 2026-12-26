@@ -4,6 +4,7 @@ from saltext.onec.utils.targets import TargetError as _TargetError
 from saltext.onec.utils.targets import resolve as _resolve
 from saltext.onec.utils.transport import CommandError as _CommandError
 from saltext.onec.utils.transport import SettingsError as _SettingsError
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.writer import state_call as _state_call
 
 __virtualname__ = "onec"
@@ -11,9 +12,13 @@ __opts__ = {}
 __salt__ = {}
 
 
-def cluster_named(name, cluster=None, profile=None):
+def cluster_named(name, cluster=None, profile=None, connection=None):
     """Enforce a name on an existing cluster identified by UUID."""
-    return _state_call(__opts__, name, lambda: _rename(name, cluster, profile))
+    return _state_call(
+        __opts__,
+        name,
+        lambda: _rename(name, cluster, _bind(__opts__, profile, connection)),
+    )
 
 
 def _rename(name, cluster, profile):

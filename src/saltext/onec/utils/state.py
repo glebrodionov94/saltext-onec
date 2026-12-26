@@ -1,7 +1,7 @@
 """Salt state adapter. Resolve once per resource, never assume a failed read means absent."""
 
 from .targets import TargetError, resolve, worker
-from .transport import CommandError, SettingsError
+from .transport import CommandError, SettingsError, bind
 from .writer import state_call
 
 
@@ -25,7 +25,9 @@ def _apply(salt, opts, fn, params, scope, by_server, label_only):
     if type(test) is not bool:
         ret["comment"] = "INPUT_INVALID: Salt test flag must be boolean"
         return ret
-    profile = args.get("profile")
+    profile = args["profile"] = bind(
+        opts, args.get("profile"), args.pop("connection", None)
+    )
     targets = []
     try:
         if scope is not None:

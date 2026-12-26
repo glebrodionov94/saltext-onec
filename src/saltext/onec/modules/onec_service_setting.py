@@ -2,6 +2,7 @@
 
 from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.clients.service_settings import Settings as _Settings
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_service_setting"
@@ -15,8 +16,9 @@ def _api(scope, cluster, server, auth, profile):
     )
 
 
-def snapshot(scope, cluster, server=None, auth=None, profile=None):
+def snapshot(scope, cluster, server=None, auth=None, profile=None, connection=None):
     """List settings, identities and the list version without filesystem paths."""
+    profile = _bind(__opts__, profile, connection)
     return _api(scope, cluster, server, auth, profile).snapshot()
 
 
@@ -31,8 +33,10 @@ def ensure(
     auth=None,
     profile=None,
     test=True,
+    connection=None,
 ):
     """Create or reconcile a pending service setting; never activate."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api(scope, cluster, server, auth, profile).change(
             "ensure", service, infobase_name, settings, expected_data_version, test
@@ -50,8 +54,10 @@ def update(
     auth=None,
     profile=None,
     test=True,
+    connection=None,
 ):
     """Reconcile an existing pending service setting; never activate."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api(scope, cluster, server, auth, profile).change(
             "update", service, infobase_name, settings, expected_data_version, test
@@ -69,8 +75,10 @@ def remove(
     auth=None,
     profile=None,
     test=True,
+    connection=None,
 ):
     """Remove a confirmed pending setting at the inspected list version."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api(scope, cluster, server, auth, profile).change(
             "remove", service, infobase_name, None, expected_data_version, test, confirm
@@ -78,9 +86,16 @@ def remove(
 
 
 def activate_cluster(
-    cluster, confirm, expected_data_version, auth=None, profile=None, test=True
+    cluster,
+    confirm,
+    expected_data_version,
+    auth=None,
+    profile=None,
+    test=True,
+    connection=None,
 ):
     """Explicitly activate all reviewed pending cluster settings, with no automatic retry."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api("cluster", cluster, None, auth, profile).activate_cluster(
             confirm, expected_data_version, test

@@ -17,6 +17,7 @@ def managed(
     prune=False,
     auth=None,
     profile=None,
+    connection=None,
 ):
     """Reconcile ordered rules; activation is a separate execution operation."""
     return _apply(

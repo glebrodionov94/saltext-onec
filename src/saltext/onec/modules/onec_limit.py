@@ -2,6 +2,7 @@
 
 from saltext.onec.clients import policies as _api
 from saltext.onec.clients.rac import RacClient as _Client
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_limit"
@@ -10,15 +11,19 @@ __opts__ = {}
 __pillar__ = {}
 
 
-def list_(cluster, auth=None, profile=None):
+def list_(cluster, auth=None, profile=None, connection=None):
     """List limit settings without descriptions, filters or error messages."""
+    profile = _bind(__opts__, profile, connection)
     return _api.inventory(
         _Client(__opts__, __pillar__, profile), "limit", cluster, auth
     )
 
 
-def update(name, cluster, settings, auth=None, profile=None, test=True):
+def update(
+    name, cluster, settings, auth=None, profile=None, test=True, connection=None
+):
     """Update a named limit; defaults to plan only."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api.reconcile(
             _Client(__opts__, __pillar__, profile),
@@ -31,8 +36,11 @@ def update(name, cluster, settings, auth=None, profile=None, test=True):
         )
 
 
-def ensure(name, cluster, settings, auth=None, profile=None, test=True):
+def ensure(
+    name, cluster, settings, auth=None, profile=None, test=True, connection=None
+):
     """Ensure a named limit; defaults to plan only."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api.reconcile(
             _Client(__opts__, __pillar__, profile),
@@ -46,8 +54,9 @@ def ensure(name, cluster, settings, auth=None, profile=None, test=True):
         )
 
 
-def remove(name, cluster, confirm, auth=None, profile=None, test=True):
+def remove(name, cluster, confirm, auth=None, profile=None, test=True, connection=None):
     """Remove a named limit; defaults to plan only."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         return _api.remove(
             _Client(__opts__, __pillar__, profile),

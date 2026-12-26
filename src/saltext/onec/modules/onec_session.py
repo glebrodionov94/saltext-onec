@@ -5,6 +5,7 @@ from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.transport import SettingsError as _Invalid
+from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.validation import _text
 from saltext.onec.utils.writer import writer as _writer
 
@@ -26,8 +27,10 @@ def list_(
     user_name=None,
     host=None,
     app_id=None,
+    connection=None,
 ):
     """List sessions, optionally scoped to a verified IB."""
+    profile = _bind(__opts__, profile, connection)
     filters = {
         key: _text(value, empty=key == "user-name")
         for key, value in [("user-name", user_name), ("host", host), ("app-id", app_id)]
@@ -43,8 +46,9 @@ def list_(
     )
 
 
-def info(cluster, session, auth=None, profile=None):
+def info(cluster, session, auth=None, profile=None, connection=None):
     """Fetch only the requested session UUID and selected fields."""
+    profile = _bind(__opts__, profile, connection)
     return _public(_session.session_info(_client(profile), cluster, session, auth))
 
 
@@ -56,8 +60,10 @@ def terminate(
     profile=None,
     infobase=None,
     error_message=None,
+    connection=None,
 ):
     """One identified interactive session only, with explicit confirmation."""
+    profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
         if confirm != session:
             raise _Invalid("Confirm exact session UUID")

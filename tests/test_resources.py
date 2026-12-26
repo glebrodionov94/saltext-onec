@@ -54,13 +54,15 @@ class Resources(unittest.TestCase):
     def test_infobase_state_is_not_create(self):
         state = load("infobase", "states")
         fn = Mock(return_value={"scheduled_jobs_deny": {"old": "off", "new": "on"}})
-        env = {"onec.clusters": lambda: [{"cluster": C}], "onec_infobase.update": fn}
+        listing = Mock(return_value=[{"cluster": C}])
+        env = {"onec.clusters": listing, "onec_infobase.update": fn}
         with (
             patch.object(state, "__salt__", env),
             patch.object(state, "__opts__", {"test": True}),
         ):
             ret = state.managed("ERP", scheduled_jobs_deny=True)
             self.assertIsNone(ret["result"], ret)
+            listing.assert_called_once_with(profile=fn.call_args.kwargs["profile"])
             self.assertEqual(fn.call_args.kwargs["cluster"], C)
             self.assertTrue(fn.call_args.kwargs["test"])
 
