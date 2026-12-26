@@ -150,10 +150,11 @@ def ensure(
     account. Only agent administrators can be read-only. Returns the added name
     and scope or ``{}`` if compatible. ``test=True`` previews the change.
 
-    ``write_policy=auto`` prefers versioned writes; only Linux RAC and
-    agent 8.3.27.1559 allow baseline writes without a version. Require
-    exclusive administration there. Use ``strict`` to require versions,
-    or ``read_only`` for test mode only.
+    ``write_policy=auto`` prefers versioned writes. Without list versions,
+    RAC and the agent must both match Linux 8.3.27.1559 or Windows 8.5.1.1423.
+    These writes require exclusive administration. Use ``strict`` to require
+    versions or ``read_only`` for test mode only.
+    Without list versions, ``read_only=True`` is refused even for agents.
 
     CLI Example:
 
@@ -199,10 +200,10 @@ def remove(
     Warning: Removal is irreversible. ``test=True`` checks the request without
     revoking access. The caller and last writer are protected.
 
-    ``write_policy=auto`` prefers versioned writes; only Linux RAC and
-    agent 8.3.27.1559 allow baseline writes without a version. Require
-    exclusive administration there. Use ``strict`` to require versions,
-    or ``read_only`` for test mode only.
+    ``write_policy=auto`` prefers versioned writes. Without list versions,
+    RAC and the agent must both match Linux 8.3.27.1559 or Windows 8.5.1.1423.
+    These writes require exclusive administration. Use ``strict`` to require
+    versions or ``read_only`` for test mode only.
 
     CLI Example:
 

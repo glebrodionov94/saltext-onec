@@ -118,6 +118,8 @@ def test_exact_loader_surface_including_list_alias(driver, tmp_path):
         None,
         "legacy",
         "no-warning",
+        "no-plan-only",
+        "unversioned",
         "wrong-name",
         "missing-version",
         "applied",
@@ -135,7 +137,7 @@ def test_only_a_dry_plan_with_verified_readback(driver, tmp_path, issue):
         assert "cluster=" + UID in args
         if fn == "onec_cluster.info":
             info = {"cluster": UID, "name": NAME, "data_version": "01"}
-            if issue in ("legacy", "no-warning"):
+            if issue in ("legacy", "no-warning", "no-plan-only", "unversioned"):
                 info["data_version"] = None
             if issue == "wrong-name":
                 info["name"] = "Другой"
@@ -144,8 +146,18 @@ def test_only_a_dry_plan_with_verified_readback(driver, tmp_path, issue):
             if issue == "changed" and len(calls) > 1:
                 info["data_version"] = "02"
             return info
-        assert fn == "state.single" and args[0] == "onec_cluster.managed"
         assert "test=True" in args and "test=False" not in args
+        assert [a for a in args if a.startswith("write_policy=")] == [
+            "write_policy=strict"
+        ]
+        if fn == "onec_cluster.update":
+            preview = {"name": {"old": NAME, "new": "onec-qualification-plan"}}
+            if issue in ("legacy", "no-warning"):
+                preview["plan_only"] = True
+            if issue == "unversioned":
+                preview["unversioned"] = True
+            return preview
+        assert fn == "state.single" and args[0] == "onec_cluster.managed"
         assert "name=qualification" in args
         if issue == "lock":
             lock.touch()
@@ -169,8 +181,56 @@ def test_only_a_dry_plan_with_verified_readback(driver, tmp_path, issue):
             driver.plan(call, UID, NAME, lock)
     if issue in ("wrong-name", "missing-version"):
         assert calls == ["onec_cluster.info"]
+    elif issue in ("no-plan-only", "unversioned"):
+        assert calls == [
+            "onec_cluster.info",
+            "onec_cluster.update",
+            "onec_cluster.info",
+        ]
     else:
-        assert calls == ["onec_cluster.info", "state.single", "onec_cluster.info"]
+        assert calls == [
+            "onec_cluster.info",
+            "onec_cluster.update",
+            "state.single",
+            "onec_cluster.info",
+        ]
+
+
+def test_windows_rename_without_data_version(driver, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from test_updates_win import lab
+
+    from saltext.onec.clients import plain_build, updates
+    from saltext.onec.modules import onec_cluster as execution
+    from saltext.onec.states import onec_cluster as state
+
+    for module in (updates, plain_build):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
+    client = lab("cluster")
+    client.row.update(cluster=UID, name=NAME)
+    monkeypatch.setattr(execution, "_client", lambda profile: client)
+    monkeypatch.setattr(state, "__salt__", {"onec_cluster.update": execution.update})
+    previews = []
+
+    def call(fn, *args):
+        if fn == "onec_cluster.info":
+            return execution.info(UID)
+        params = dict(arg.split("=", 1) for arg in args if "=" in arg)
+        assert params.pop("test") == "True"
+        params["settings"] = json.loads(params["settings"])
+        previews.append((fn, params.get("write_policy")))
+        if fn == "onec_cluster.update":
+            return execution.update(test=True, **params)
+        assert fn == "state.single" and args[0] == "onec_cluster.managed"
+        monkeypatch.setattr(state, "__opts__", {"test": True})
+        result = state.managed(**params)
+        assert result["result"] is None, result
+        return {"onec_cluster_|-qualification_|-qualification_|-managed": result}
+
+    driver.plan(call, UID, NAME, tmp_path / "onec-writer.lock")
+    assert previews == [("onec_cluster.update", "strict"), ("state.single", "strict")]
+    assert not client.writes
 
 
 def test_native_call_argv_and_redacted_failure(driver, monkeypatch, tmp_path):

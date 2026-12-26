@@ -1,16 +1,15 @@
-"""Administrator writes on the qualified baseline without list versions.
+"""Administrator writes on qualified builds without list versions.
 
 Only for a single administrative writer. Two matching reads are not CAS.
-The baseline has no read-only role. Never infer that for arbitrary builds.
+Unversioned writes never support the read-only role.
 """
-
-import sys
 
 from saltext.onec.utils.parser import rows as parse
 from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _text
 
-_BUILD = "8.3.27.1559"
+from .plain_build import qualified_build
+
 _FIELDS = {"name", "descr", "auth", "os-user"}
 _METHODS = {"pwd", "os", "pwd|os", "os|pwd", "pwd,os", "os,pwd"}
 
@@ -31,13 +30,10 @@ def _index(rows):
 
 
 def qualify(client, rows):
-    if (
-        sys.platform != "linux"
-        or client.run(["--version"]).strip() != _BUILD
-        or client.run(["agent", "version"]).strip() != _BUILD
-    ):
+    if qualified_build(client) is None:
         raise SettingsError(
-            "ADMIN_BUILD: baseline writes require Linux RAC and agent 8.3.27.1559"
+            "ADMIN_BUILD: unversioned writes require matching RAC and agent builds: "
+            "Linux 8.3.27.1559 or Windows 8.5.1.1423"
         )
     _index(rows)
 

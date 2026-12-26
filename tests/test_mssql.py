@@ -1,9 +1,11 @@
 """MSSQLServer uses the existing public Salt contract; SQL stays outside the module."""
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
+from saltext.onec.clients import plain_build, updates
 from saltext.onec.modules import onec_infobase as api
 from saltext.onec.states import onec_infobase as state
 from saltext.onec.utils.transport import CommandError, SettingsError, _failure
@@ -146,7 +148,9 @@ def test_legacy_registration_must_match(cli, bad):
 
 
 @pytest.mark.parametrize("managed", [False, True])
-def test_no_unversioned_update_even_for_existing_ib(cli, managed):
+def test_no_unversioned_mssql_update_on_linux(cli, monkeypatch, managed):
+    for module in (updates, plain_build):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="linux"))
     cli.run.side_effect = [REG, refused(), INFO] * 3
     fn = api.update if managed else api.ensure
     args = dict(name="demo", cluster=C) if managed else ARGS
@@ -157,6 +161,43 @@ def test_no_unversioned_update_even_for_existing_ib(cli, managed):
     with pytest.raises(SettingsError, match="IB_SCOPE"):
         fn(**args, test=False)
     assert all(c.args[0][1] in ("summary", "info") for c in cli.run.call_args_list)
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_qualified_windows_existing_ib(cli, monkeypatch, managed):
+    for module in (updates, plain_build):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
+    after = INFO.replace("deny : on", "deny : off")
+    cli.run.side_effect = [
+        REG,
+        refused(),
+        INFO,
+        "8.5.1.1423",
+        "8.5.1.1423",
+        INFO,
+        "",
+        after,
+        REG,
+        refused(),
+        after,
+    ]
+    fn = api.update if managed else api.ensure
+    args = dict(name="demo", cluster=C) if managed else ARGS
+    args = {**args, "scheduled_jobs_deny": False}
+    assert fn(**args, test=False) == {
+        "scheduled_jobs_deny": {"old": "on", "new": "off"},
+        "unversioned": True,
+    }
+    assert fn(**args, test=False) == {}
+    assert [c.args[0] for c in cli.run.call_args_list if "update" in c.args[0]] == [
+        [
+            "infobase",
+            "update",
+            "--cluster=" + C,
+            "--infobase=" + UID,
+            "--scheduled-jobs-deny=off",
+        ]
+    ]
 
 
 def test_no_unknown_create_switch(cli):

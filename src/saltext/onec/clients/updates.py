@@ -1,10 +1,11 @@
-"""Bounded updates for an exact RAC build without object versions.
+"""Bounded updates for exact RAC builds without object versions.
 
 This is not compare-and-swap. Operators must serialize other writers. The
 caller holds the local Salt writer lock, validates desired fields and gets
 its initial raw detail via _one (only VersionFlagUnsupported permits plain).
 """
 
+import re
 import sys
 
 from saltext.onec.utils.errors import WRITE_ERRORS, is_refusal
@@ -12,9 +13,14 @@ from saltext.onec.utils.parser import canonical_id, rows
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 from .common import _options
+from .plain_build import qualified_build
 
-_BUILD = "8.3.27.1559"
-_ALLOWED = {
+_WINDOWS = {
+    "infobase": {"scheduled-jobs-deny", "sessions-deny", "descr"},
+    "cluster": {"name", "expiration-timeout"},
+    "server": {"connections-limit", "infobases-limit"},
+}
+_LINUX = {
     "infobase": {"scheduled-jobs-deny", "sessions-deny", "descr"},
     "cluster": {"name", "expiration-timeout", "load-balancing-mode"},
     "server": {
@@ -26,30 +32,51 @@ _ALLOWED = {
 }
 
 
+def _mssql_binding(before):
+    # Match the registration contract even for managed IB updates by UUID.
+    name = before.get("db-name", "")
+    return (
+        before.get("dbms") == "MSSQLServer"
+        and re.fullmatch(
+            r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", before.get("db-server", "")
+        )
+        and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", name)
+        and name.casefold() not in {"master", "model", "msdb", "tempdb"}
+        and bool(before.get("db-user", "").strip())
+    )
+
+
 def _write_blocker(client, mode, before, cluster, changes):
     """Return a preview-only reason. Contradictions and RAC errors still fail."""
     if "cluster" in before and canonical_id(before["cluster"]) != canonical_id(cluster):
         raise SettingsError("RAC_IDENTITY_CONFLICT: unexpected cluster")
-    if not changes.keys() <= _ALLOWED[mode]:
+    if sys.platform == "win32":
+        expected, allowed = "8.5.1.1423", _WINDOWS
+    elif sys.platform == "linux":
+        expected, allowed = "8.3.27.1559", _LINUX
+    else:
+        return "RAC_BUILD: unsupported platform for unversioned updates"
+    if not changes.keys() <= allowed.get(mode, set()):
         return "RAC_UNSUPPORTED: unverified field in unversioned update"
     if mode == "infobase":
-        if before.get("dbms", "").casefold() != "postgresql" or not all(
+        if sys.platform == "win32":
+            if not _mssql_binding(before):
+                return (
+                    "IB_SCOPE: auto requires a complete non-system MSSQLServer binding"
+                )
+        elif before.get("dbms", "").casefold() != "postgresql" or not all(
             before.get(k) for k in ("db-server", "db-name", "db-user")
         ):
             return "IB_SCOPE: auto requires a complete PostgreSQL binding"
     else:
         host = "host" if mode == "cluster" else "agent-host"
         ports = ("port",) if mode == "cluster" else ("agent-port", "cluster-port")
-        if not before.get(host) or not all(
+        if not before.get(host, "").strip() or not all(
             _valid_port(before.get(key, "")) for key in ports
         ):
             return "RAC_IDENTITY_CONFLICT: incomplete server endpoint"
-    if (
-        sys.platform != "linux"
-        or client.run(["--version"]).strip() != _BUILD
-        or client.run(["agent", "version"]).strip() != _BUILD
-    ):
-        return "RAC_BUILD: auto requires Linux RAC and agent 8.3.27.1559 for unversioned updates"
+    if qualified_build(client) != expected:
+        return f"RAC_BUILD: auto requires matching RAC and agent {expected} on {sys.platform}"
     return None
 
 

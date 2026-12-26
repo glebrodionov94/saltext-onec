@@ -165,9 +165,16 @@ def plan(call, uid, name, lock):
                 or (isinstance(before["data_version"], str) and before["data_version"])),
             "Unexpected cluster identity or version")
     require(not lock.exists(), "Unexpected writer file before plan")
+    args = (target, "settings=" + json.dumps({"name": proposed}), "write_policy=strict", "test=True")
+    diff = {"name": {"old": name, "new": proposed}}
     try:
-        data = call("state.single", "onec_cluster.managed", "name=qualification", target,
-                    "settings=" + json.dumps({"name": proposed}), "test=True")
+        preview = call("onec_cluster.update", *args)
+        if before["data_version"] is None:
+            require(isinstance(preview, dict) and preview.get("plan_only") is True
+                    and preview == {**diff, "plan_only": True}, "Expected a preview-only rename")
+        else:
+            require(preview == diff, "Unexpected execution dry-run result")
+        data = call("state.single", "onec_cluster.managed", "name=qualification", *args)
     finally:
         require(call("onec_cluster.info", target) == before and not lock.exists(),
                 "Snapshot or writer file changed during plan")
@@ -176,7 +183,7 @@ def plan(call, uid, name, lock):
             and data[key].get("result", False) is None
             and (before["data_version"] is not None or
                  str(data[key].get("comment", "")).startswith("RAC_VERSION_REQUIRED:"))
-            and data[key].get("changes") == {"name": {"old": name, "new": proposed}},
+            and data[key].get("changes") == diff,
             "Unexpected Salt dry-run result")
 
 

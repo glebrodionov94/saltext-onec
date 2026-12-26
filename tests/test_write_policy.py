@@ -19,9 +19,10 @@ B = "8.3.27.1559"
 def linux_client(monkeypatch):
     from types import SimpleNamespace
 
-    from saltext.onec.clients import updates
+    from saltext.onec.clients import plain_build, updates
 
-    monkeypatch.setattr(updates, "sys", SimpleNamespace(platform="linux"))
+    for module in (updates, plain_build):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="linux"))
 
 
 class Lab:
@@ -516,12 +517,13 @@ def test_plain_detail_cannot_grow_version_or_silently_disappear(when):
     assert len(c.writes) == int(when == 3)
 
 
-def test_disabled_on_non_linux(monkeypatch):
+def test_linux_build_disabled_on_windows(monkeypatch):
     from types import SimpleNamespace
 
-    from saltext.onec.clients import updates
+    from saltext.onec.clients import plain_build, updates
 
-    monkeypatch.setattr(updates, "sys", SimpleNamespace(platform="win32"))
+    for module in (updates, plain_build):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
     c = Lab()
     assert settings.cluster_managed(c, C, {"name": "Second"}, test=True)["plan_only"]
     with pytest.raises(SettingsError, match="RAC_BUILD"):

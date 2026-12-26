@@ -94,8 +94,10 @@ def update(
     the change without writing.
 
     ``write_policy`` defaults to ``auto`` and uses the object version when
-    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    available. With matching RAC and agent builds, Linux 8.3.27.1559
+    allows these changes without a version:
     ``name``, ``expiration_timeout`` and ``load_balancing_mode``.
+    Windows 8.5.1.1423 allows only ``name`` and ``expiration_timeout``.
     Unversioned updates require exclusive administration; conflict checks
     are not atomic. ``strict`` requires a version for updates. ``read_only``
     requires test mode.

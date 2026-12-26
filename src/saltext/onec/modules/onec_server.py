@@ -103,9 +103,12 @@ def update(
     the change without writing.
 
     ``write_policy`` defaults to ``auto`` and uses the object version when
-    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    available. With matching RAC and agent builds, Linux 8.3.27.1559
+    allows these changes without a version:
     ``connections_limit``, ``infobases_limit``, ``safe_call_memory_limit``
     and ``temporary_allowed_total_memory_time_limit``.
+    Windows 8.5.1.1423 allows only ``connections_limit`` and
+    ``infobases_limit``.
     Unversioned updates require exclusive administration; conflict checks
     are not atomic. ``strict`` requires a version for updates. ``read_only``
     requires test mode.

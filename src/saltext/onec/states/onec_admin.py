@@ -32,10 +32,11 @@ def present(
     read-only requests are refused.
     ``test=True`` checks the list without granting access.
 
-    ``write_policy=auto`` prefers versioned writes; only Linux RAC and
-    agent 8.3.27.1559 allow baseline writes without a version. Require
-    exclusive administration there. Use ``strict`` to require versions,
-    or ``read_only`` for test mode only.
+    ``write_policy=auto`` prefers versioned writes. Without list versions,
+    RAC and the agent must both match Linux 8.3.27.1559 or Windows 8.5.1.1423.
+    These writes require exclusive administration. Use ``strict`` to require
+    versions or ``read_only`` for test mode only.
+    Without list versions, ``read_only=True`` is refused even for agents.
 
     .. code-block:: yaml
 
@@ -65,10 +66,10 @@ def absent(
     Removal revokes access; the caller and last writer are protected.
     ``test=True`` checks the administrator list without removing anyone.
 
-    ``write_policy=auto`` prefers versioned writes; only Linux RAC and
-    agent 8.3.27.1559 allow baseline writes without a version. Require
-    exclusive administration there. Use ``strict`` to require versions,
-    or ``read_only`` for test mode only.
+    ``write_policy=auto`` prefers versioned writes. Without list versions,
+    RAC and the agent must both match Linux 8.3.27.1559 or Windows 8.5.1.1423.
+    These writes require exclusive administration. Use ``strict`` to require
+    versions or ``read_only`` for test mode only.
 
     .. code-block:: yaml
 

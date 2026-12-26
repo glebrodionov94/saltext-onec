@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from saltext.onec.modules import onec, onec_agent, onec_cluster, onec_server
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import (
     CommandError,
     SettingsError,
@@ -145,7 +146,7 @@ def verify(cluster, server):
             update,
             desired,
             False,
-            SettingsError,
+            InvocationError,
             "WRITE_POLICY",
             write_policy="read_only",
             **ref,

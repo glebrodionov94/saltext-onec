@@ -121,9 +121,12 @@ def ensure(
     database before retrying; ``verify_delays`` controls read retries only.
 
     ``write_policy`` defaults to ``auto`` and uses the object version when
-    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    available. With matching RAC and agent builds, Linux 8.3.27.1559
+    allows these changes without a version:
     ``descr``, ``scheduled_jobs_deny`` and ``sessions_deny`` on a verified
     PostgreSQL registration.
+    Windows 8.5.1.1423 allows these fields only for a verified
+    MSSQLServer registration, not PostgreSQL.
     Unversioned updates require exclusive administration; conflict checks
     are not atomic. ``strict`` requires a version for updates. ``read_only``
     requires test mode. Creation is unchanged.
@@ -170,9 +173,12 @@ def update(
     ``test=True`` before restricting sessions or jobs.
 
     ``write_policy`` defaults to ``auto`` and uses the object version when
-    available. Only Linux RAC and agent 8.3.27.1559 may update without it:
+    available. With matching RAC and agent builds, Linux 8.3.27.1559
+    allows these changes without a version:
     ``descr``, ``scheduled_jobs_deny`` and ``sessions_deny`` on a verified
     PostgreSQL registration.
+    Windows 8.5.1.1423 allows these fields only for a verified
+    MSSQLServer registration, not PostgreSQL.
     Unversioned updates require exclusive administration; conflict checks
     are not atomic. ``strict`` requires a version for updates. ``read_only``
     requires test mode.
