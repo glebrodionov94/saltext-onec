@@ -5,9 +5,10 @@ import re
 from saltext.onec.utils.parser import _blocks
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import created_id as _created_id
+from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
-from saltext.onec.utils.transport import VersionConflict
+from saltext.onec.utils.transport import VersionConflict, VersionFlagUnsupported
 from saltext.onec.utils.validation import _test, _text
 
 from .common import (
@@ -75,7 +76,7 @@ def _validate_fields(spec):
         _text(spec[key], True)
 
 
-def _rule(data):
+def _rule(data, *, plain=False):
     if not isinstance(data, dict) or set(data) - set(_RULE_DEFAULT) - {
         "rule-type",
         "object-type",
@@ -84,7 +85,17 @@ def _rule(data):
         raise _Invalid("Unexpected rule fields")
     spec = {**_RULE_DEFAULT, **data}
     _validate_fields(spec)
-    if "object-type" in data:
+    if plain:
+        if (
+            data.get("object-type") not in ("", "LicenseService")
+            or "object-variant" in data
+            or "service" in data
+        ):
+            raise _Invalid(
+                "RULE_SELECTOR: unversioned edits require explicit object_type '' or LicenseService"
+            )
+        del spec["object-variant"]
+    elif "object-type" in data:
         # RAC reports the wildcard as empty object-type, not a connection.
         if data["object-type"] != "" or "object-variant" in data or "service" in data:
             raise _Invalid("Unexpected object-type or mixed rule selector")
@@ -152,6 +163,64 @@ def pending(client, cluster, server, auth=None):
     ]
 
 
+def _plain_list(client, flags):
+    """Strict write inventory. Read-only projections may ignore unknown fields; edits cannot."""
+    raw, _ = _rows(client.run(["rule", "list", *flags]), "rule")
+    allowed = {*_LEGACY_FIELDS, "cluster", "server", "position"}
+    result = []
+    seen = set()
+    for pos, item in enumerate(raw):
+        if item.keys() - allowed:
+            raise _Invalid("RULE_SCHEMA: unknown fields in unversioned list")
+        row = _legacy_rule(item, flags, pos)
+        spec = _spec(row)
+        if _rule(spec, plain=True) != spec:
+            raise _Invalid("RULE_SCHEMA: noncanonical unversioned rule")
+        identity = frozenset(spec.items())
+        if identity in seen:
+            raise _Invalid("RULE_CONFLICT: duplicate unversioned rule")
+        seen.add(identity)
+        result.append(row)
+    return result
+
+
+def start_edit(client, cluster, server, auth, allow_unversioned):
+    """Negotiate once, never on a failed write or a later verification read."""
+    if not _test(allow_unversioned):
+        return None
+    flags = [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
+    try:
+        data, version = _fetch_rules(client, flags)
+    except VersionFlagUnsupported:
+        build = "8.5.1.1423"
+        if (
+            client.run(["--version"]).strip() != build
+            or client.run(["agent", "version"]).strip() != build
+        ):
+            raise _Invalid(
+                "RULE_BUILD: unversioned edits require matching RAC and agent 8.5.1.1423"
+            ) from None
+        data, version = _plain_list(client, flags), None
+    return flags, data, version
+
+
+def _edit_inventory(client, cluster, server, auth, initial):
+    if initial is not None:
+        return initial
+    flags = [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
+    data, version = _fetch_rules(client, flags)
+    return flags, data, version
+
+
+def _unchanged(client, flags, rows, progress):
+    try:
+        current = _plain_list(client, flags)
+    except (_Invalid, _Failed):
+        raise _Failed(f"RULE_UNCONFIRMED: preflight read failed; {progress}") from None
+    if current != rows:
+        raise _Failed(f"RULE_CONFLICT: unversioned inventory changed; {progress}")
+
+
 def _ambiguous_copies(rows, want):
     statuses = {frozenset(spec.items()): set() for spec in want}
     for row in rows:
@@ -185,34 +254,47 @@ def _selector(spec):
     return {k: v for k, v in spec.items() if k not in ("priority", "rule-type")}
 
 
-def ensure(client, cluster, server, rule, position=None, auth=None, test=True):
+def ensure(
+    client, cluster, server, rule, position=None, auth=None, test=True, *, initial=None
+):
     """Insert or move exactly one rule, keeping all other UUIDs in order.
 
     Positions are zero-based. Omit position to retain the current index or append.
     An explicit empty object-type selects a wildcard; omission selects connection.
     """
-    return _target(client, cluster, server, rule, position, auth, test, absent=False)
+    return _target(
+        client,
+        cluster,
+        server,
+        rule,
+        position,
+        auth,
+        test,
+        absent=False,
+        initial=initial,
+    )
 
 
-def remove(client, cluster, server, rule, auth=None, test=True):
+def remove(client, cluster, server, rule, auth=None, test=True, *, initial=None):
     """Remove a unique exact rule only, ignoring nonmatching selectors and actions."""
-    return _target(client, cluster, server, rule, None, auth, test, absent=True)
+    return _target(
+        client, cluster, server, rule, None, auth, test, absent=True, initial=initial
+    )
 
 
-def _target(client, cluster, server, rule, position, auth, test, *, absent):
+def _target(client, cluster, server, rule, position, auth, test, *, absent, initial):
     _test(test)
-    spec = _rule(rule)
+    spec = _rule(rule, plain=initial is not None and initial[2] is None)
     if position is not None and (type(position) is not int or position < 0):
         raise _Invalid("Expected a non-negative integer position")
-    flags = [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
-    rows, v = _fetch_rules(client, flags)
+    flags, rows, v = _edit_inventory(client, cluster, server, auth, initial)
     want = [_spec(row) for row in rows]
     matches = [i for i, current in enumerate(want) if current == spec]
     if len(matches) > 1:
         raise _Invalid("RULE_CONFLICT: Ambiguous duplicate rules")
     if absent:
         if not matches:
-            return {}
+            return _execute_plan(client, flags, rows, v, want, [], test)
         index = matches[0]
         want.pop(index)
         steps = [("remove", index, rows[index]["rule"])]
@@ -225,7 +307,7 @@ def _target(client, cluster, server, rule, position, auth, test, *, absent):
     if matches:
         index = matches[0]
         if position is None or position == index:
-            return {}
+            return _execute_plan(client, flags, rows, v, want, [], test)
         want.pop(index)
         action, uid = "move", rows[index]["rule"]
     else:
@@ -238,23 +320,27 @@ def _target(client, cluster, server, rule, position, auth, test, *, absent):
     return _execute_plan(client, flags, rows, v, want, [(action, position, uid)], test)
 
 
-def rules_managed(client, cluster, server, desired, prune=False, auth=None, test=True):
+def rules_managed(
+    client, cluster, server, desired, prune=False, auth=None, test=True, *, initial=None
+):
     """Reconcile ordered rules, without applying cluster-wide changes implicitly."""
     _test(test)
     _test(prune)
     if not isinstance(desired, list):
         raise _Invalid("Expected ordered list")
-    want = [_rule(d) for d in desired]
+    want = [_rule(d, plain=initial is not None and initial[2] is None) for d in desired]
     if any(x in want[:i] for i, x in enumerate(want)):
         raise _Invalid("Duplicate desired rules")
-    flags = [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
-    rows, v = _fetch_rules(client, flags)
+    flags, rows, v = _edit_inventory(client, cluster, server, auth, initial)
     steps = _plan(rows, want, prune)
     return _execute_plan(client, flags, rows, v, want, steps, test)
 
 
 def _execute_plan(client, flags, rows, v, want, steps, test):
     """Run explicit edits bound to the exact snapshot used to plan them."""
+    plain = v is None
+    if plain and (not steps or test):
+        _unchanged(client, flags, rows, "no edits submitted")
     if not steps:
         return {}
     changes = {
@@ -262,11 +348,13 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
         "new": want,
         "operations": [list(x) for x in steps],
     }
+    if plain:
+        changes["unversioned"] = True
     if test:
         return changes
     for verified, (action, pos, uid) in enumerate(steps):
         expected = [(_spec(row), row["rule"]) for row in rows]
-        opts = [*flags, _version(v)]
+        opts = list(flags) if plain else [*flags, _version(v)]
         progress = f"{verified} of {len(steps)} steps verified"
         warning = f"{progress}; possible partial change; re-read before retrying"
         if action == "remove":
@@ -300,6 +388,8 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
                     *_options({k: v for k, v in want[pos].items() if v}),
                 ]
         unconfirmed = f"RULE_UNCONFIRMED: {warning}"
+        if plain:
+            _unchanged(client, flags, rows, warning)
         try:
             reply = client.run(args)
         except VersionConflict:
@@ -329,18 +419,33 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
                 "RAC_VERSION_REQUIRED",
                 "RAC_SERVICE_CONNECTION",
             }:
-                detail = warning if verified else "RAC rejected the rule change"
+                detail = (
+                    warning if verified or plain else "RAC rejected the rule change"
+                )
                 raise _Failed(f"{code}: {detail}") from None
+            if plain:
+                # No server-side version check: another writer might have won.
+                raise _Failed(unconfirmed) from None
             if action == "insert" and code == "RAC_STDERR":
                 raise _Failed(f"{unconfirmed}; write error: RAC_STDERR") from None
             reply = None
             changes["reconciled_after_error"] = True
         try:
-            rows, v = _fetch_rules(client, flags)
+            if plain:
+                rows = _plain_list(client, flags)
+                # No trailer distinguishes an empty list from missing stdout.
+                if not rows and not expected and _plain_list(client, flags):
+                    raise _Failed(unconfirmed)
+            else:
+                rows, v = _fetch_rules(client, flags)
             if reply:
                 # RAC may return only the new data version on update/remove.
                 ack = list(_blocks(reply))
-                if len(ack) != 1 or ack[0].get("data-version", v) != v:
+                if (
+                    len(ack) != 1
+                    or (plain and "data-version" in ack[0])
+                    or ack[0].get("data-version", v) != v
+                ):
                     raise _Failed(unconfirmed)
                 if action != "insert" and set(ack[0]) == {"data-version"}:
                     acknowledged = None

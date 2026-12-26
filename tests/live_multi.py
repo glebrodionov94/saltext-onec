@@ -6,11 +6,13 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from uuid import uuid4
 
 from saltext.onec.modules import onec_agent as agent
 from saltext.onec.modules import onec_cluster as cluster
 from saltext.onec.modules import onec_rule as rule
 from saltext.onec.modules import onec_server as server
+from saltext.onec.utils.parser import _blocks, created_id, rows
 
 if not __debug__ or os.getuid() == 0 or os.getenv("ONEC_DISPOSABLE") != "yes":
     raise SystemExit("Requires unprivileged disposable lab")
@@ -119,6 +121,142 @@ def ready(proc, ras, p):
     raise RuntimeError("No healthy cluster")
 
 
+def check_versioned_plan(worker):
+    """The opt-in must not switch a modern RAC to opaque legacy selectors."""
+    plan = rule.ensure(
+        C,
+        worker,
+        profile="alpha",
+        rule_type="always",
+        object_type="LicenseService",
+        priority=7,
+        allow_unversioned=True,
+        test=True,
+    )
+    assert "unversioned" not in plan
+    assert plan["old"] == [] and plan["operations"] == [["insert", 0, None]]
+    assert plan["new"] == [
+        {
+            "object_variant": "service",
+            "service": "0",
+            "infobase_name": "",
+            "application_ext": "",
+            "rule_type": "always",
+            "priority": "7",
+        }
+    ]
+
+
+def check_rule_compat(worker, main_id, main_before):
+    """Exercise old arguments on native RAC 8.5.4.2072, NOT RAC 8.5.1."""
+    assert worker != main_id
+    profile = config["onec"]["profiles"]["alpha"]
+
+    def rac(*args):
+        result = subprocess.run(
+            [str(bin_dir / "rac"), *args],
+            capture_output=True,
+            check=True,
+            timeout=profile["timeout"],
+            encoding="utf-8",
+        )
+        assert not result.stderr.strip(), "Unexpected RAC diagnostics"
+        return result.stdout
+
+    assert rac("--version").strip() == "8.5.4.2072"
+
+    def native(action, sid, *args):
+        return rac(
+            "rule", action, "--cluster=" + C, "--server=" + sid, *args, profile["ras"]
+        )
+
+    def snapshot():
+        # Pin both roles and compare the entire ordered inventories, not just counts.
+        roster = server.list_(C, profile="alpha")
+        assert sorted((r["server"], r["using"]) for r in roster) == sorted(
+            [(main_id, "main"), (worker, "normal")]
+        )
+        assert rule.list_(C, main_id, profile="alpha") == main_before
+        items, _ = rows(native("list", worker), "rule")
+        for item in items:
+            detail = native("info", worker, "--rule=" + item["rule"])
+            assert rows(detail, "rule")[0] == [item]
+        # Keep the real modern version for drift/ack checks only, never for writes.
+        versioned, version = rows(
+            native("list", worker, "--get-data-version"), "rule", layout="trailer"
+        )
+        assert versioned == items
+        return items, version
+
+    expected, version = snapshot()
+    assert expected == []
+    check_versioned_plan(worker)
+    assert snapshot() == (expected, version), "Dry run changed rule inventory"
+
+    def edit(action, *args, spec=None, index=None, position=None):
+        nonlocal version
+        assert snapshot() == (expected, version), "Rule drift before native write"
+        assert os.getenv("ONEC_WORKER_TEST") == "yes"
+        assert os.getenv("ONEC_RULE_COMPAT_TEST") == "yes"
+        reply = native(action, worker, *args)
+        actual, version = snapshot()
+        ack = list(_blocks(reply))
+        if ack:
+            (record,) = ack
+            if "data-version" in record:
+                assert record["data-version"] == version
+        if action == "insert":
+            uid = created_id(reply, "rule")
+            assert uid and uid not in {r["rule"] for r in expected + main_before}
+            expected.append({**spec, "rule": uid, "active": "no"})
+        else:
+            item = expected.pop(index)
+            if ack and ack != [{"data-version": version}]:
+                assert created_id(reply, "rule") == item["rule"]
+            if action == "update":
+                expected.insert(position, item)
+        assert actual == expected, "Unexpected native rule order, UUID or fields"
+
+    def insert(kind, priority, *, license_service=False, name=""):
+        args = [
+            f"--position={len(expected)}",
+            "--rule-type=" + kind,
+            "--priority=" + priority,
+        ]
+        selector = {"object-type": ""}
+        if license_service:
+            args.append("--object-type=LicenseService")
+            selector = {"object-variant": "service", "service": "0"}
+        if name:
+            args.append("--infobase-name=" + name)
+        spec = {
+            **selector,
+            "rule-type": kind,
+            "priority": priority,
+            "infobase-name": name,
+            "application-ext": "",
+        }
+        edit("insert", *args, spec=spec)
+
+    insert("always", "7", license_service=True)
+    insert("never", "3")  # Wildcard: omit --object-type entirely.
+    insert("auto", "5", name="compat_" + uuid4().hex)
+    for index, position in [(2, 0), (0, 2)]:
+        item = expected[index]
+        edit(
+            "update",
+            "--rule=" + item["rule"],
+            f"--position={position}",
+            "--priority=" + item["priority"],
+            index=index,
+            position=position,
+        )
+    for index in (1, 0, -1):  # Middle, first, last.
+        edit("remove", "--rule=" + expected[index]["rule"], index=index)
+    assert expected == []
+    print("Old rule arguments on RAC 8.5.4.2072 verified; not RAC 8.5.1", flush=True)
+
+
 def check_rules(worker):
     """Independent readbacks on two agents. Only edit the secondary worker."""
     target = dict(cluster=C, server=worker, profile="alpha")
@@ -217,6 +355,8 @@ def check_rules(worker):
     reconcile("absent", "", "never")
     assert not listing()
     assert rule.apply(C, C, mode="full", profile="alpha") == {"submitted": "full"}
+    if os.getenv("ONEC_RULE_COMPAT_TEST") == "yes":
+        check_rule_compat(worker, main_id, main_before)
     report = server.wait_idle(**target, drain_timeout=30, drain_interval=2)
     assert report["server"] == worker and report["idle"] and not report["unknown"]
     assert server.workload(**target)["idle"]

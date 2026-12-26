@@ -1,4 +1,4 @@
-# Публичные сигнатуры saltext-onec 1.0.0rc1
+# Публичные сигнатуры saltext-onec 1.0.0rc2
 Префиксы `modules.` и `states.` здесь обозначают тип интерфейса. В salt-call и SLS их не пишут. `None` означает отсутствие явного аргумента. Справочник фиксируется вручную при пересмотре контракта; тесты не обновляют его. Ограничения см. в [матрице](compatibility.md), переход со старых имён — в [миграции](migration.md).
 
 ## Execution
@@ -57,12 +57,12 @@ modules.onec_profile.remove(name, cluster, confirm, expected_data_version, auth=
 modules.onec_profile.revoke(name, cluster, category, entry, confirm, expected_data_version, auth=None, profile=None, test=True, connection=None)
 modules.onec_profile.update(name, cluster, settings, auth=None, profile=None, test=True, connection=None)
 modules.onec_rule.apply(cluster, confirm, mode='partial', auth=None, profile=None, connection=None)
-modules.onec_rule.ensure(cluster, server, rule_type, position=None, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, auth=None, profile=None, test=True, connection=None)
+modules.onec_rule.ensure(cluster, server, rule_type, position=None, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, auth=None, profile=None, test=True, connection=None, allow_unversioned=False)
 modules.onec_rule.info(cluster, server, rule, auth=None, profile=None, connection=None)
 modules.onec_rule.list(cluster, server, auth=None, profile=None, connection=None)
 modules.onec_rule.pending(cluster, server, auth=None, profile=None, connection=None)
-modules.onec_rule.reconcile(cluster, server, rules, prune=False, auth=None, profile=None, test=True, connection=None)
-modules.onec_rule.remove(cluster, server, rule_type, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, auth=None, profile=None, test=True, connection=None)
+modules.onec_rule.reconcile(cluster, server, rules, prune=False, auth=None, profile=None, test=True, connection=None, allow_unversioned=False)
+modules.onec_rule.remove(cluster, server, rule_type, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, auth=None, profile=None, test=True, connection=None, allow_unversioned=False)
 modules.onec_server.disable(cluster, server, auth=None, profile=None, test=True, connection=None, wait_idle=False, drain_timeout=120, drain_interval=5, activity_scope='cluster')
 modules.onec_server.enable(cluster, server, auth=None, profile=None, test=True, connection=None)
 modules.onec_server.ensure(cluster, agent_host, agent_port, port_range, auth=None, settings=None, profile=None, test=True, connection=None)
@@ -109,9 +109,9 @@ states.onec_profile.acl_absent(name, category, entry, confirm, expected_data_ver
 states.onec_profile.acl_present(name, category, entry, digest, confirm, expected_data_version, cluster=None, auth=None, profile=None, connection=None)
 states.onec_profile.managed(name, settings, cluster=None, auth=None, profile=None, connection=None)
 states.onec_profile.present(name, cluster=None, auth=None, profile=None, connection=None)
-states.onec_rule.absent(name, rule_type, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, cluster=None, server=None, agent_host=None, agent_port=None, auth=None, profile=None, connection=None)
-states.onec_rule.managed(name, rules, cluster=None, server=None, agent_host=None, agent_port=None, prune=False, auth=None, profile=None, connection=None)
-states.onec_rule.present(name, rule_type, position=None, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, cluster=None, server=None, agent_host=None, agent_port=None, auth=None, profile=None, connection=None)
+states.onec_rule.absent(name, rule_type, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, cluster=None, server=None, agent_host=None, agent_port=None, auth=None, profile=None, connection=None, allow_unversioned=False)
+states.onec_rule.managed(name, rules, cluster=None, server=None, agent_host=None, agent_port=None, prune=False, auth=None, profile=None, connection=None, allow_unversioned=False)
+states.onec_rule.present(name, rule_type, position=None, object_type=None, object_variant=None, service=None, infobase_name='', application_ext='', priority=0, cluster=None, server=None, agent_host=None, agent_port=None, auth=None, profile=None, connection=None, allow_unversioned=False)
 states.onec_server.absent(name, server, confirm, cluster=None, auth=None, profile=None, connection=None, wait_idle=False, drain_timeout=120, drain_interval=5, activity_scope='cluster')
 states.onec_server.disabled(name, cluster=None, server=None, agent_host=None, agent_port=None, auth=None, profile=None, connection=None, wait_idle=False, drain_timeout=120, drain_interval=5, activity_scope='cluster')
 states.onec_server.enabled(name, cluster=None, server=None, agent_host=None, agent_port=None, auth=None, profile=None, connection=None)

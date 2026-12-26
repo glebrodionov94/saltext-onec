@@ -18,6 +18,7 @@ def managed(
     auth=None,
     profile=None,
     connection=None,
+    allow_unversioned=False,
 ):
     """Reconcile the complete ordered assignment rule list for one worker.
 
@@ -25,6 +26,11 @@ def managed(
     List each rule once. Extra rules cause failure unless ``prune: true``
     authorizes deletion, including rules added by others. ``test=True`` plans
     edits without writing. Cluster-wide activation is a separate operation.
+
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    only when RAC rejects the version flag. Specify ``object_type`` as
+    ``LicenseService`` or an empty string. Require exclusive administration:
+    a second read is not an atomic guard. Never activates the changes.
 
     .. code-block:: yaml
 
@@ -66,6 +72,7 @@ def present(
     auth=None,
     profile=None,
     connection=None,
+    allow_unversioned=False,
 ):
     """Insert or move one assignment rule without reordering other rules.
 
@@ -73,6 +80,11 @@ def present(
     Omit zero-based ``position`` to keep a match in place or append a new rule.
     A conflicting action or priority for the same selector fails. ``test=True``
     previews the edit without writing. This state never activates rules.
+
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    only when RAC rejects the version flag. Specify ``object_type`` as
+    ``LicenseService`` or an empty string. Require exclusive administration:
+    a second read is not an atomic guard. Never activates the changes.
 
     .. code-block:: yaml
 
@@ -112,6 +124,7 @@ def absent(
     auth=None,
     profile=None,
     connection=None,
+    allow_unversioned=False,
 ):
     """Remove one unambiguous assignment rule without activating changes.
 
@@ -119,6 +132,11 @@ def absent(
     Duplicate matches fail. Rules have no owner label; review placement before
     removing a rule another operator may rely on. ``test=True`` checks the
     current list without writing.
+
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    only when RAC rejects the version flag. Specify ``object_type`` as
+    ``LicenseService`` or an empty string. Require exclusive administration:
+    a second read is not an atomic guard. Never activates the changes.
 
     .. code-block:: yaml
 

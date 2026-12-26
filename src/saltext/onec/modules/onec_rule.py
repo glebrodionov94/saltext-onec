@@ -38,9 +38,10 @@ def list_(cluster, server, auth=None, profile=None, connection=None):
     return _public(_rules.rules(_client(profile), cluster, server, auth))
 
 
-def _selectors(client, cluster, auth, rules):
+def _selectors(client, cluster, auth, rules, initial=None):
     """Normalize public selectors without assuming every RAC maps licensing to 0."""
     result = [_options(row) for row in rules]
+    plain = initial is not None and initial[2] is None
     verify = False
     for spec in result:
         if "object-type" in spec:
@@ -48,6 +49,8 @@ def _selectors(client, cluster, auth, rules):
                 raise _Invalid("RULE_SELECTOR: mixed selectors")
             if spec["object-type"] == "LicenseService":
                 verify = True
+                if plain:
+                    continue
                 del spec["object-type"]
                 spec.update({"object-variant": "service", "service": "0"})
             elif spec["object-type"] != "":
@@ -59,6 +62,20 @@ def _selectors(client, cluster, auth, rules):
         raw = client.run(["service", "list", "--cluster=" + uid, *client.auth(auth)])
         found = 0
         for row in _blocks(raw):
+            named = row.get("descr", "").casefold() in {
+                "сервис лицензирования",
+                "licensing service",
+                "license service",
+            }
+            if plain:
+                service_name = row.get("name")
+                if not service_name or "type" in row or row.get("cluster", uid) != uid:
+                    raise _Invalid("RULE_SERVICE: unexpected legacy service inventory")
+                if (service_name == "LicenseService") != named:
+                    raise _Invalid("RULE_SERVICE: legacy licensing service mismatch")
+                if named:
+                    found += 1
+                continue
             kind = row.get("type", "")
             if (
                 row.get("cluster", uid) != uid
@@ -68,11 +85,6 @@ def _selectors(client, cluster, auth, rules):
                 or str(int(kind)) != kind
             ):
                 raise _Invalid("RULE_SERVICE: unexpected service inventory")
-            named = row.get("descr", "").casefold() in {
-                "сервис лицензирования",
-                "licensing service",
-                "license service",
-            }
             if (kind == "0") != named:
                 raise _Invalid("RULE_SERVICE: licensing service mismatch")
             if named:
@@ -93,6 +105,7 @@ def _single(
     infobase_name,
     application_ext,
     priority,
+    initial,
 ):
     if object_type is None and object_variant is None:
         raise _Invalid(
@@ -111,7 +124,7 @@ def _single(
     ):
         if value is not None:
             spec[key] = value
-    return _selectors(client, cluster, auth, [spec])[0]
+    return _selectors(client, cluster, auth, [spec], initial)[0]
 
 
 def info(cluster, server, rule, auth=None, profile=None, connection=None):
@@ -163,6 +176,7 @@ def reconcile(
     profile=None,
     test=True,
     connection=None,
+    allow_unversioned=False,
 ):
     """Reconcile the complete ordered rule list for one working server.
 
@@ -173,6 +187,11 @@ def reconcile(
 
     Warning: ``prune=True`` permits irreversible deletion of unlisted rules.
     Edits are not atomic. Re-read the list after an error before retrying.
+
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    only when RAC rejects the version flag. Specify ``object_type`` as
+    ``LicenseService`` or an empty string. Require exclusive administration:
+    a second read is not an atomic guard. Never activates the changes.
 
     CLI Example:
 
@@ -185,15 +204,17 @@ def reconcile(
         if not isinstance(rules, list):
             raise _Invalid("Expected a list of rules")
         client = _client(profile)
+        initial = _rules.start_edit(client, cluster, server, auth, allow_unversioned)
         return _public(
             _rules.rules_managed(
                 client,
                 cluster,
                 server,
-                _selectors(client, cluster, auth, rules),
+                _selectors(client, cluster, auth, rules, initial),
                 prune,
                 auth,
                 test,
+                initial=initial,
             )
         )
 
@@ -235,6 +256,7 @@ def ensure(
     profile=None,
     test=True,
     connection=None,
+    allow_unversioned=False,
 ):
     """Insert or move one assignment rule, preserving the order of other rules.
 
@@ -247,6 +269,11 @@ def ensure(
     the ordered changes and operations or ``{}``. ``test=True`` only plans;
     activation is separate.
 
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    only when RAC rejects the version flag. Specify ``object_type`` as
+    ``LicenseService`` or an empty string. Require exclusive administration:
+    a second read is not an atomic guard. Never activates the changes.
+
     CLI Example:
 
     .. code-block:: bash
@@ -256,6 +283,7 @@ def ensure(
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         client = _client(profile)
+        initial = _rules.start_edit(client, cluster, server, auth, allow_unversioned)
         spec = _single(
             client,
             cluster,
@@ -267,10 +295,18 @@ def ensure(
             infobase_name,
             application_ext,
             priority,
+            initial,
         )
         return _public(
             _rules.ensure(
-                client, cluster, server, spec, position=position, auth=auth, test=test
+                client,
+                cluster,
+                server,
+                spec,
+                position=position,
+                auth=auth,
+                test=test,
+                initial=initial,
             )
         )
 
@@ -289,6 +325,7 @@ def remove(
     profile=None,
     test=True,
     connection=None,
+    allow_unversioned=False,
 ):
     """Remove one exact assignment rule without activating cluster changes.
 
@@ -300,6 +337,11 @@ def remove(
     Warning: Removal is irreversible. Rules have no owner marker. Verify the
     match with ``test=True`` before deleting it.
 
+    ``allow_unversioned=True`` opts into experimental 8.5.1.1423 edits
+    only when RAC rejects the version flag. Specify ``object_type`` as
+    ``LicenseService`` or an empty string. Require exclusive administration:
+    a second read is not an atomic guard. Never activates the changes.
+
     CLI Example:
 
     .. code-block:: bash
@@ -309,6 +351,7 @@ def remove(
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         client = _client(profile)
+        initial = _rules.start_edit(client, cluster, server, auth, allow_unversioned)
         spec = _single(
             client,
             cluster,
@@ -320,7 +363,10 @@ def remove(
             infobase_name,
             application_ext,
             priority,
+            initial,
         )
         return _public(
-            _rules.remove(client, cluster, server, spec, auth=auth, test=test)
+            _rules.remove(
+                client, cluster, server, spec, auth=auth, test=test, initial=initial
+            )
         )
