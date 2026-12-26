@@ -95,10 +95,17 @@ def _settings(mode, settings):
 def _manage(
     client, mode, uid, flags, write_auth, settings, test, expected_data_version=None
 ):
+    preview = _test(test)
     desired = _settings(mode, settings)
 
     def read():
-        return _one(client, [mode, "info", *flags], mode, uid)
+        return _one(
+            client,
+            [mode, "info", *flags],
+            mode,
+            uid,
+            allow_plain=preview and expected_data_version is None,
+        )
 
     row = read()
     changes = _diff(row, desired)
@@ -110,7 +117,9 @@ def _manage(
         )
     if mode == "server" and "using" in changes:
         raise _Invalid("ROLE_CHANGE: server promotion or demotion is not supported")
-    if not _test(test) and changes:
+    if preview and changes and row["data-version"] is None:
+        return {**changes, "plan_only": True}
+    if not preview and changes:
         args = [mode, "update", *flags, *write_auth, _version(row.get("data-version"))]
         _verified_change(
             client,

@@ -32,7 +32,11 @@ def list_(profile=None):
 def info(cluster, profile=None):
     """Read settings and current data_version of the specified cluster."""
     row = _one(
-        _client(profile), ["cluster", "info", _cluster(cluster)], "cluster", cluster
+        _client(profile),
+        ["cluster", "info", _cluster(cluster)],
+        "cluster",
+        cluster,
+        allow_plain=True,
     )
     return _public(
         _pick(

@@ -1,11 +1,11 @@
 """Versioned per-IB pending service settings; never implicitly activate."""
 
 from saltext.onec.utils.normalization import options, public
-from saltext.onec.utils.parser import canonical_id, created_id, rows
+from saltext.onec.utils.parser import canonical_id, created_id
 from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _test, _text
 
-from .common import _cluster, _diff, _options, _version, _version_guard
+from .common import _cluster, _diff, _options, _snapshot, _version, _version_guard
 
 _COUNTS = {
     "number-of-days-for-request-statistics-accumulation",
@@ -55,11 +55,13 @@ class Settings:
         if server is not None:
             self.flags.append("--server=" + canonical_id(server))
 
-    def _read(self):
-        data, v = rows(
-            self.client.run([self.mode, "list", *self.flags, "--get-data-version"]),
+    def _read(self, *, allow_plain=False):
+        data, v = _snapshot(
+            self.client,
+            [self.mode, "list", *self.flags],
             "setting",
-            layout="trailer",
+            "trailer",
+            allow_plain=allow_plain,
         )
         result = {}
         for row in data:
@@ -79,7 +81,7 @@ class Settings:
         return result, v
 
     def snapshot(self):
-        data, version = self._read()
+        data, version = self._read(allow_plain=True)
         keys = _FIELDS[self.scope] | {"setting", "service", "active", "infobase-name"}
         return public(
             {

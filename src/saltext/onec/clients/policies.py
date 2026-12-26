@@ -1,11 +1,10 @@
 """Versioned resource counters, observation-only limits and restrictive profile edits."""
 
 from saltext.onec.utils.normalization import options, public
-from saltext.onec.utils.parser import rows
 from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _test, _text
 
-from .common import _cluster, _diff, _named, _options, _version
+from .common import _cluster, _diff, _named, _options, _snapshot, _version
 
 _METRICS = set(
     "duration cpu-time memory read write duration-dbms dbms-bytes service call number-of-active-sessions number-of-sessions".split()
@@ -19,16 +18,17 @@ _REQUIRED = {
 }
 
 
-def _read(client, mode, flags):
-    text = client.run([mode, "list", *flags, "--get-data-version"])
-    if mode == "profile":
-        data, _ = rows(text, "name", layout="objects")
-        return data, None
-    return rows(text, "name", layout="trailer")
+def _read(client, mode, flags, *, allow_plain=False):
+    layout = "objects" if mode == "profile" else "trailer"
+    return _snapshot(
+        client, [mode, "list", *flags], "name", layout, allow_plain=allow_plain
+    )
 
 
 def inventory(client, mode, cluster, auth):
-    data, _ = _read(client, mode, [_cluster(cluster), *client.auth(auth)])
+    data, _ = _read(
+        client, mode, [_cluster(cluster), *client.auth(auth)], allow_plain=True
+    )
     keys = _RESTRICT if mode == "profile" else _METRICS | _REQUIRED[mode]
     return public(
         [{k: v for k, v in row.items() if k == "name" or k in keys} for row in data]

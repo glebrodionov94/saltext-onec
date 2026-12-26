@@ -161,7 +161,8 @@ def plan(call, uid, name, lock):
     proposed = "onec-qualification-plan"
     require(isinstance(before, dict) and before.get("cluster") == uid
             and before.get("name") == name and name != proposed
-            and isinstance(before.get("data_version"), str) and before["data_version"],
+            and "data_version" in before and (before["data_version"] is None
+                or (isinstance(before["data_version"], str) and before["data_version"])),
             "Unexpected cluster identity or version")
     require(not lock.exists(), "Unexpected writer file before plan")
     try:
@@ -173,6 +174,8 @@ def plan(call, uid, name, lock):
     key = "onec_cluster_|-qualification_|-qualification_|-managed"
     require(isinstance(data, dict) and set(data) == {key} and isinstance(data[key], dict)
             and data[key].get("result", False) is None
+            and (before["data_version"] is not None or
+                 str(data[key].get("comment", "")).startswith("RAC_VERSION_REQUIRED:"))
             and data[key].get("changes") == {"name": {"old": name, "new": proposed}},
             "Unexpected Salt dry-run result")
 

@@ -29,7 +29,7 @@ def info(cluster, infobase=None, name=None, auth=None, profile=None):
         if not found:
             raise _Invalid("RAC_NOT_FOUND: infobase not registered")
         infobase = found["infobase"]
-    row = _ib.infobase_info(client, cluster, infobase, auth)
+    row = _ib.infobase_info(client, cluster, infobase, auth, allow_plain=True)
     if name is not None and row["name"] != name:
         raise _Invalid("RAC_IDENTITY_CONFLICT: infobase name mismatch")
     return _public(row)
@@ -58,12 +58,9 @@ def ensure(
     dbms="PostgreSQL",
     verify_delays=None,
 ):
-    """Plan or ensure a PostgreSQL registration. No implicit database creation."""
+    """Plan or ensure a PostgreSQL or MSSQLServer registration. No implicit database creation."""
     with _writer(__opts__, test):
-        if dbms != "PostgreSQL":
-            raise _Invalid("Only PostgreSQL is qualified for this operation")
         args = locals().copy()
-        args.pop("dbms")
         args.pop("profile")
         return _public(_ib.infobase_present(_client(profile), **args))
 

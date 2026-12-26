@@ -38,6 +38,7 @@ def info(cluster, server, auth=None, profile=None):
         ],
         "server",
         server,
+        allow_plain=True,
     )
     return _public(
         _pick(

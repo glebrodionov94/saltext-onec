@@ -114,7 +114,17 @@ def test_exact_loader_surface_including_list_alias(driver, tmp_path):
 
 @pytest.mark.parametrize(
     "issue",
-    [None, "wrong-name", "missing-version", "applied", "other-diff", "changed", "lock"],
+    [
+        None,
+        "legacy",
+        "no-warning",
+        "wrong-name",
+        "missing-version",
+        "applied",
+        "other-diff",
+        "changed",
+        "lock",
+    ],
 )
 def test_only_a_dry_plan_with_verified_readback(driver, tmp_path, issue):
     calls = []
@@ -125,6 +135,8 @@ def test_only_a_dry_plan_with_verified_readback(driver, tmp_path, issue):
         assert "cluster=" + UID in args
         if fn == "onec_cluster.info":
             info = {"cluster": UID, "name": NAME, "data_version": "01"}
+            if issue in ("legacy", "no-warning"):
+                info["data_version"] = None
             if issue == "wrong-name":
                 info["name"] = "Другой"
             if issue == "missing-version":
@@ -144,10 +156,13 @@ def test_only_a_dry_plan_with_verified_readback(driver, tmp_path, issue):
             "onec_cluster_|-qualification_|-qualification_|-managed": {
                 "result": True if issue == "applied" else None,
                 "changes": {"name": plan},
+                "comment": "RAC_VERSION_REQUIRED: preview only"
+                if issue == "legacy"
+                else "Planned",
             }
         }
 
-    if issue is None:
+    if issue in (None, "legacy"):
         driver.plan(call, UID, NAME, lock)
     else:
         with pytest.raises(ValueError):

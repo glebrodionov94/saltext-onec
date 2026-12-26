@@ -190,6 +190,14 @@ def _inventory(path, limit):
         if root.tag != ns + "ConfigDumpInfo":
             raise ValueError
         (versions,) = root.findall(ns + "ConfigVersions")
+        if (
+            len(root) == 1
+            and root.attrib == {"format": "Hierarchical", "version": "2.21"}
+            and not versions.attrib
+            and len(versions) == 0
+            and not "".join(root.itertext()).strip()
+        ):
+            return {"metadata_count": 0, "name": None, "id": None}
         rows = versions.findall(ns + "Metadata")
         (config,) = [
             r for r in rows if re.fullmatch(r"Configuration\.\w+", r.get("name", ""))
@@ -209,7 +217,17 @@ def config_info(conn, db_path):
         _offline(source)
         initial = _copy(source / _DB, root / "db" / _DB)
         xml = root / "ConfigDumpInfo.xml"
-        _run(conn, root, ("config", "export", "info"), f"--out={xml}")
+        command = ("config", "export", "info")
+        try:
+            _run(conn, root, command, f"--out={xml}")
+        except transport.ExportDirectoryRequired:
+            # 8.5.1 expects a directory. Only repeat this read on the offline copy.
+            if os.path.lexists(xml):
+                raise
+            out = root / "inventory"
+            out.mkdir()
+            _run(conn, root, command, f"--out={out}")
+            xml = out / xml.name
         _offline(source)
         _unchanged(source / _DB, initial)
         return _inventory(xml, conn.limit)

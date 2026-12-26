@@ -6,7 +6,7 @@ from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
-from saltext.onec.utils.transport import VersionConflict
+from saltext.onec.utils.transport import VersionConflict, VersionFlagUnsupported
 from saltext.onec.utils.validation import _text
 
 
@@ -42,8 +42,26 @@ def _named(rows, name):
     return matches[0] if matches else None
 
 
-def _one(client, args, key, uid):
-    rows, _ = _rows(client.run([*args, "--get-data-version"]), key, layout="detail")
+def _snapshot(client, args, key, layout, *, allow_plain=False):
+    """Only opt-in inventory may retry a rejected version flag, never writes."""
+    operation = args[2] if args[1] == "admin" else args[1]
+    if operation not in ("list", "info"):
+        raise _Invalid("Expected a read-only RAC command")
+    try:
+        text = client.run([*args, "--get-data-version"])
+    except VersionFlagUnsupported:
+        if not allow_plain:
+            raise
+        data, _ = _rows(client.run(args), key)
+        if layout == "detail":
+            for row in data:
+                row["data-version"] = None
+        return data, None
+    return _rows(text, key, layout=layout)
+
+
+def _one(client, args, key, uid, *, allow_plain=False):
+    rows, _ = _snapshot(client, args, key, "detail", allow_plain=allow_plain)
     if len(rows) != 1 or rows[0][key] != _id(uid):
         raise _Invalid("Unexpected RAC identity")
     return rows[0]

@@ -1,21 +1,22 @@
 """Internal RAC admin operations; client is bound by the caller."""
 
-from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.validation import _test, _text
 
-from .common import _cluster, _named, _pick, _remove_once, _version
+from .common import _cluster, _named, _pick, _remove_once, _snapshot, _version
 
 
-def _admins(client, cluster, ref):
+def _admins(client, cluster, ref, *, allow_plain=False):
     scope = "agent" if cluster is None else "cluster"
     flags = [] if cluster is None else [_cluster(cluster)]
     flags += client.auth(ref, scope)
-    rows, v = _rows(
-        client.run([scope, "admin", "list", *flags, "--get-data-version"]),
+    rows, v = _snapshot(
+        client,
+        [scope, "admin", "list", *flags],
         "name",
-        layout="trailer",
+        "trailer",
+        allow_plain=allow_plain,
     )
     return rows, v, flags
 
@@ -51,7 +52,7 @@ def _readback(client, cluster, ref, name):
 def admins(client, cluster=None, auth=None):
     """List agent admins, or cluster admins when cluster is set."""
     return _pick(
-        _admins(client, cluster, auth)[0],
+        _admins(client, cluster, auth, allow_plain=True)[0],
         "name auth os-user read-only password-auth-from-localhost-only",
     )
 

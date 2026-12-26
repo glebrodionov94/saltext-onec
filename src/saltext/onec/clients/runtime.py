@@ -7,6 +7,7 @@ from saltext.onec.clients.rac import RacClient
 from saltext.onec.utils.parser import _blocks, reference_id, rows
 from saltext.onec.utils.parser import canonical_id as _target
 from saltext.onec.utils.transport import CommandError, SettingsError
+from saltext.onec.utils.validation import _text
 
 
 def _boolean(value):
@@ -117,7 +118,10 @@ def _multiple(text, mode, required):
     for record in _blocks(text):
         if not required.issubset(record) or "data-version" in record:
             raise SettingsError("RAC_PARSE: incomplete runtime record")
-        yield _project(mode, record)
+        item = _project(mode, record)
+        if mode == "service" and "type" not in item:
+            item["name"] = _text(record.get("name"))
+        yield item
 
 
 class Runtime:
@@ -130,7 +134,7 @@ class Runtime:
         args = [mode, "list", *self.flags, *(f"--{k}={v}" for k, v in selected.items())]
         text = self.client.run(args)
         if mode == "service":
-            return list(_multiple(text, mode, {"type", "manager", "main-only"}))
+            return list(_multiple(text, mode, {"manager", "main-only"}))
         if mode == "lock":
             result = list(
                 _multiple(text, mode, {"connection", "session", "object", "locked"})

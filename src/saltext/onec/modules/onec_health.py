@@ -13,6 +13,45 @@ __salt__ = {}
 __context__ = {}
 
 
+def _legacy_main(servers, uid, auth, profile):
+    """Require unambiguous runtime evidence when legacy RAC omits both flags."""
+    if len(servers) != 1:
+        return False
+    server = servers[0]
+    if "status" in server or "enabled" in server:
+        return False
+    sid = _id(server["server"])
+    host = server.get("agent_host", "").casefold()
+    port = server.get("cluster_port")
+    if not host or not port:
+        return False
+    info = __salt__["onec_cluster.info"](cluster=uid, profile=profile)
+    if info.get("cluster") != uid or info.get("data_version", False) is not None:
+        return False
+    target = dict(cluster=uid, auth=auth, profile=profile)
+    mains = [
+        r for r in __salt__["onec_manager.list"](**target) if r.get("using") == "main"
+    ]
+
+    def live_here(row):
+        return row.get("host", "").casefold() == host and row.get("pid", 0) > 0
+
+    if (
+        len(mains) != 1
+        or not live_here(mains[0])
+        or not 1 <= mains[0].get("port", 0) <= 65535
+        or str(mains[0]["port"]) != port
+    ):
+        return False
+    return any(
+        live_here(row)
+        and row.get("server", sid) == sid
+        and row.get("running") is True
+        and row.get("turned_on") is True
+        for row in __salt__["onec_process.list"](**target)
+    )
+
+
 def check(
     cluster=None, auth=None, agent_auth=None, profile=None, require_same_version=False
 ):
@@ -47,6 +86,16 @@ def check(
             and r.get("enabled") == "yes"
             and r.get("using") == "main"
         ]
+        if not active and any(
+            row.get("using") == "main" and ("status" not in row or "enabled" not in row)
+            for row in servers
+        ):
+            if not _legacy_main(servers, uid, auth, profile):
+                raise _SettingsError(
+                    "MAIN_STATUS_UNKNOWN: insufficient central server evidence"
+                )
+            active = [_id(servers[0]["server"])]
+            result["evidence"] = "manager_and_process"
         result["active_main"] = len(active)
         if not active:
             raise _SettingsError("NO_ACTIVE_MAIN: no enabled active central server")

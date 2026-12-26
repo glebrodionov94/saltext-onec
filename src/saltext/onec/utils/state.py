@@ -74,6 +74,13 @@ def _apply(salt, opts, fn, params, scope, by_server, label_only):
             + changes["write_error"]
             + "; write not repeated"
         )
+    if test and changes.get("plan_only") is True:
+        ret["changes"] = {
+            key: value for key, value in changes.items() if key != "plan_only"
+        }
+        ret["comment"] = (
+            "RAC_VERSION_REQUIRED: preview only; apply blocked without data-version"
+        )
     if targets:
         ret["comment"] += " (" + ", ".join(targets) + ")"
     return ret

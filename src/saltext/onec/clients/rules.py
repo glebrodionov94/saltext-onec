@@ -4,7 +4,6 @@ import re
 
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import created_id as _created_id
-from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import VersionConflict
@@ -13,6 +12,7 @@ from saltext.onec.utils.validation import _test, _text
 from .common import (
     _cluster,
     _options,
+    _snapshot,
     _version,
 )
 
@@ -49,13 +49,12 @@ def _spec(row):
     return {k: v for k, v in row.items() if k not in ("rule", "active")}
 
 
-def _fetch_rules(client, flags):
-    rows, v = _rows(
-        client.run(["rule", "list", *flags, "--get-data-version"]),
-        "rule",
-        layout="trailer",
+def _fetch_rules(client, flags, *, allow_plain=False):
+    rows, v = _snapshot(
+        client, ["rule", "list", *flags], "rule", "trailer", allow_plain=allow_plain
     )
-    _version(v)
+    if not allow_plain:
+        _version(v)
     result = []
     for row in rows:
         if not set(_RULE_DEFAULT) <= set(row) or row.get("active") not in ("yes", "no"):
@@ -70,7 +69,9 @@ def _fetch_rules(client, flags):
 def rules(client, cluster, server, auth=None):
     """List rules in RAC order (position 0 first)."""
     return _fetch_rules(
-        client, [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
+        client,
+        [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)],
+        allow_plain=True,
     )[0]
 
 

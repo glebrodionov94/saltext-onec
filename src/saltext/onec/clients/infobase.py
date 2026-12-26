@@ -1,5 +1,6 @@
 """Internal RAC infobase operations; client is bound by the caller."""
 
+import re
 import time
 
 from saltext.onec.utils.parser import canonical_id as _id
@@ -46,7 +47,7 @@ def _registrations(entries):
     return {entry["infobase"]: entry["name"] for entry in entries}
 
 
-def infobase_info(client, cluster, infobase, auth=None):
+def infobase_info(client, cluster, infobase, auth=None, *, allow_plain=False):
     """Get non-secret connection identity and blocking settings."""
     row = _one(
         client,
@@ -59,6 +60,7 @@ def infobase_info(client, cluster, infobase, auth=None):
         ],
         "infobase",
         infobase,
+        allow_plain=allow_plain,
     )
     _check_scope([row], _cluster(cluster))
     return _pick(
@@ -136,6 +138,17 @@ def _comparable(row):
     }
 
 
+def _registration_diff(row, desired, test):
+    changes = _diff(row, desired)
+    if changes and row.get("data-version") is None:
+        if not test:
+            raise _Invalid(
+                "RAC_VERSION_REQUIRED: refusing an unversioned infobase update"
+            )
+        changes["plan_only"] = True
+    return changes
+
+
 def _update_once(client, args, read, before, desired):
     try:
         _, status = _write_once(client, args)
@@ -173,16 +186,35 @@ def infobase_present(
     test=True,
     license_distribution=None,
     verify_delays=None,
+    dbms="PostgreSQL",
 ):
-    """Register a PostgreSQL IB or create the DB explicitly. Never repoint an existing IB."""
+    """Register an IB or create its database explicitly. Never repoint an existing IB."""
     _test(test)
     _test(create_database)
     schedule = _verification_schedule(verify_delays)
     _text(name)
     _text(locale)
+    if dbms not in ("PostgreSQL", "MSSQLServer"):
+        raise _Invalid("IB_DBMS: expected PostgreSQL or MSSQLServer")
+    if dbms == "MSSQLServer":
+        if db_credential is None:
+            raise _Invalid("MSSQL_AUTH: supply a SQL login via db_credential")
+        if not re.fullmatch(
+            r"[a-zA-Z0-9_-]{1,128}", _text(db_name)
+        ) or db_name.casefold() in {
+            "master",
+            "model",
+            "msdb",
+            "tempdb",
+        }:
+            raise _Invalid("MSSQL_DATABASE: expected a non-system database identifier")
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", _text(db_server)):
+            raise _Invalid(
+                "MSSQL_SERVER: expected a host name or IPv4, not a connection string"
+            )
     fixed = {
         "name": name,
-        "dbms": "PostgreSQL",
+        "dbms": dbms,
         "db-server": _text(db_server),
         "db-name": _text(db_name),
     }
@@ -194,8 +226,8 @@ def infobase_present(
     )
     flags = [_cluster(cluster), *client.auth(auth)]
 
-    def read(uid):
-        row = infobase_info(client, cluster, uid, auth)
+    def read(uid, *, allow_plain=True):
+        row = infobase_info(client, cluster, uid, auth, allow_plain=allow_plain)
         if _diff(_comparable(row), _comparable(fixed)):
             raise _Invalid("Refusing to repoint existing infobase")
         return row
@@ -205,7 +237,7 @@ def infobase_present(
     if entry:
         uid = entry["infobase"]
         row = read(uid)
-        changes = _diff(row, desired)
+        changes = _registration_diff(row, desired, test)
         if changes and not test:
             args = [
                 "infobase",
@@ -215,8 +247,16 @@ def infobase_present(
                 _version(row.get("data-version")),
             ]
             args += _options({k: desired[k] for k in changes})
-            changes.update(_update_once(client, args, lambda: read(uid), row, desired))
+            changes.update(
+                _update_once(
+                    client, args, lambda: read(uid, allow_plain=False), row, desired
+                )
+            )
         return changes
+    if dbms == "MSSQLServer" and sessions_deny is not None:
+        raise _Invalid(
+            "IB_SESSIONS: sessions_deny on MSSQLServer creation is not qualified; no registration attempted"
+        )
     if db_credential is not None:
         user, password = client.credentials(db_credential)
         if user != fixed["db-user"]:
@@ -291,6 +331,41 @@ def _positive_number(value):
     return bool(value and value.isascii() and value.isdecimal() and value.strip("0"))
 
 
+def _legacy_ras_idle(client, flags, row):
+    """8.5.1.1423 retains one idle local RAS connection without a session."""
+    if (
+        row.get("application") != "RAS"
+        or row.get("session-number") != "0"
+        or not _positive_number(row.get("conn-id"))
+        or not row.get("host")
+        or not row.get("connected-at")
+        or "session" in row
+        or "session-id" in row
+        or client.run(["agent", "version"]).strip() != "8.5.1.1423"
+    ):
+        return False
+    pid = _id(row["process"])
+    procs, _ = _rows(
+        client.run(["process", "info", *flags, "--process=" + pid]), "process"
+    )
+    _check_scope(procs, flags[0])
+    if len(procs) != 1:
+        return False
+    proc = procs[0]
+    if (
+        proc["process"] != pid
+        or proc.get("running") != "yes"
+        or proc.get("turned-on") != "yes"
+        or proc.get("host", "").casefold() != row["host"].casefold()
+    ):
+        return False
+    details, _ = _rows(
+        client.run(["connection", "info", *flags, "--connection=" + row["connection"]]),
+        "connection",
+    )
+    return details == [row]
+
+
 def _check_idle(client, flags, uid):
     """Only a matched administration channel and idle scheduler are exempt."""
 
@@ -322,7 +397,8 @@ def _check_idle(client, flags, uid):
             _id(row.get("process")),
             row["session-id"],
         )
-    for row in inventory("connection"):
+    connections = inventory("connection")
+    for row in connections:
         pid = _id(row.get("process"))
         if (
             row.get("blocked-by-ls") != "0"
@@ -334,6 +410,14 @@ def _check_idle(client, flags, uid):
             row.get("application") == "JobScheduler"
             and row.get("conn-id") == row.get("session-number") == "0"
         ):
+            continue
+        if (
+            not sessions
+            and len(connections) == 1
+            and _legacy_ras_idle(client, flags, row)
+        ):
+            if inventory("session") or inventory("connection") != connections:
+                raise _Invalid(blocked)
             continue
         actual = (row["connection"], pid, row.get("session-number"))
         if (
@@ -434,14 +518,14 @@ def update(
     if infobase is not None and _id(infobase) != uid:
         raise _Invalid("RAC_IDENTITY_CONFLICT: different registration")
 
-    def read():
-        row = infobase_info(client, cluster, uid, auth)
+    def read(*, allow_plain=False):
+        row = infobase_info(client, cluster, uid, auth, allow_plain=allow_plain)
         if row.get("name") != name:
             raise _Invalid("RAC_IDENTITY_CONFLICT: infobase was renamed")
         return row
 
-    row = read()
-    changes = _diff(row, desired)
+    row = read(allow_plain=expected_data_version is None)
+    changes = _registration_diff(row, desired, test)
     _version_guard(row, expected_data_version, changes)
     if changes and not test:
         args = [

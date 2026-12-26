@@ -130,6 +130,14 @@ def connection(opts, profile=None):
     return Connection(Path(path), ras, timeout, enc, limit)
 
 
+class ExportDirectoryRequired(CommandError):
+    """The platform appended the inventory filename to the requested --out."""
+
+
+class VersionFlagUnsupported(CommandError):
+    """The local CLI did not recognize the read-only version switch."""
+
+
 def _failure(tool, text):
     if (
         tool == "ibcmd"
@@ -139,9 +147,23 @@ def _failure(tool, text):
         return CommandError(
             "IBCMD_LICENSE_CONTEXT: platform reported invalid license state; check access to licensing and platform build"
         )
+    if (
+        tool == "ibcmd"
+        and r"\ConfigDumpInfo.xml\ConfigDumpInfo.xml'. 3(0x00000003)" in text
+    ):
+        return ExportDirectoryRequired(
+            "IBCMD_DIRECTORY_REQUIRED: expected an export directory"
+        )
     if tool != "rac":
         return CommandError(f"{tool.upper()}_FAILED: non-zero exit status")
     lower = text.casefold()
+    if lower.strip() in (
+        "ошибка разбора параметра: --get-data-version",
+        "unknown option: --get-data-version",
+    ):
+        return VersionFlagUnsupported(
+            "RAC_VERSION_REQUIRED: RAC lacks --get-data-version; versioned operation blocked"
+        )
     if any(
         fragment in lower
         for fragment in (

@@ -302,3 +302,64 @@ def test_reject_foreign_separators_before_resolution(api, tmp_path, monkeypatch)
 def test_ibcmd_reports_distinct_license_context_without_details(message, code):
     err = transport._failure("ibcmd", message + " PRIVATE")
     assert str(err).startswith(code + ":") and "PRIVATE" not in str(err)
+
+
+@pytest.mark.parametrize("body", ["", "garbage", "<Metadata/>", "<Unknown/>"])
+def test_only_explicit_empty_config(tmp_path, body):
+    from saltext.onec.clients.ibcmd import _inventory
+
+    xml = tmp_path / "ConfigDumpInfo.xml"
+    xml.write_text(
+        '<ConfigDumpInfo xmlns="http://v8.1c.ru/8.3/xcf/dumpinfo" format="Hierarchical" version="2.21"><ConfigVersions>'
+        + body
+        + "</ConfigVersions></ConfigDumpInfo>",
+        encoding="utf-8-sig",
+    )
+    if body:
+        with pytest.raises(transport.CommandError):
+            _inventory(xml, 1024)
+    else:
+        assert _inventory(xml, 1024) == {"metadata_count": 0, "name": None, "id": None}
+
+
+@pytest.mark.parametrize("case", ["directory", "partial", "other", "timeout", "twice"])
+def test_directory_export_is_bounded_and_only_for_exact_path(
+    api, tmp_path, monkeypatch, case
+):
+    db = tmp_path / "db"
+    db.mkdir()
+    marker = db / "1Cv8.1CD"
+    marker.write_bytes(b"original")
+    calls = []
+
+    def run(conn, tool, args):
+        assert tool == "ibcmd" and args[:3] == ["config", "export", "info"]
+        out = Path(args[-1].split("=", 1)[1])
+        calls.append(out)
+        if len(calls) == 1:
+            if case == "partial":
+                out.write_bytes(b"partial")
+            if case == "other":
+                raise transport._failure(tool, "ConfigDumpInfo.xml")
+            if case == "timeout":
+                raise transport.CommandError("IBCMD_TIMEOUT")
+            raise transport._failure(
+                tool, r"'private\ConfigDumpInfo.xml\ConfigDumpInfo.xml'. 3(0x00000003)"
+            )
+        assert len(calls) == 2 and out.is_dir() and out.parent == calls[0].parent
+        if case == "twice":
+            raise transport._failure(
+                tool, r"'private\ConfigDumpInfo.xml\ConfigDumpInfo.xml'. 3(0x00000003)"
+            )
+        (out / "ConfigDumpInfo.xml").write_text(
+            '<ConfigDumpInfo xmlns="http://v8.1c.ru/8.3/xcf/dumpinfo" format="Hierarchical" version="2.21"><ConfigVersions/></ConfigDumpInfo>'
+        )
+
+    monkeypatch.setattr(transport, "run", run)
+    if case == "directory":
+        assert api.config_info(str(db), profile="lab")["metadata_count"] == 0
+    else:
+        with pytest.raises(transport.CommandError):
+            api.config_info(str(db), profile="lab")
+    assert len(calls) == (2 if case in ("directory", "twice") else 1)
+    assert marker.read_bytes() == b"original" and not calls[0].parent.exists()
