@@ -1,0 +1,129 @@
+name: Publish saltext-onec to PyPI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable GitHub release tag (e.g. v1.0.0)
+        required: true
+        type: string
+      publish:
+        description: Publish publicly on PyPI (leave off for verification only)
+        type: boolean
+        required: true
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: pypi-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'glebrodionov94/saltext-onec' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      wheel: ${{ steps.check.outputs.wheel }}
+      sha256: ${{ steps.check.outputs.sha256 }}
+    steps:
+      - name: Verify the exact release wheel without running its code
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "$GITHUB_REF" == "refs/heads/main" ]] || exit 1
+          fi
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+          wheel="saltext_onec-${TAG#v}-py3-none-any.whl"
+          mkdir incoming dist
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > metadata.json
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir incoming \
+            --pattern "$wheel" --pattern SHA256SUMS
+          python3 -I - "$wheel" <<'PY'
+          import hashlib, json, os, sys, zipfile
+          from email.parser import BytesParser
+          from pathlib import Path
+
+          tag, event_id = os.environ['TAG'], os.environ['RELEASE_ID']
+          release = json.loads(Path('metadata.json').read_bytes())
+          if release['draft'] or release['prerelease'] or release['tag_name'] != tag:
+              sys.exit('Expected a published stable release')
+          if event_id and str(release['id']) != event_id:
+              sys.exit('Release replaced after event')
+          wheel = sys.argv[1]
+          path = Path('incoming') / wheel
+          digest = hashlib.sha256(path.read_bytes()).hexdigest()
+          digests = [a['digest'] for a in release['assets'] if a['name'] == wheel]
+          lines = Path('incoming/SHA256SUMS').read_text('ascii').splitlines()
+          entries = [line.split() for line in lines if line.split()[-1:] == [wheel]]
+          if digests != ['sha256:' + digest] or entries != [[digest, wheel]]:
+              sys.exit('Release digest or SHA256SUMS mismatch')
+          with zipfile.ZipFile(path) as archive:
+              metadata = [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')]
+              if metadata != [f'saltext_onec-{tag[1:]}.dist-info/METADATA']:
+                  sys.exit('Unexpected wheel metadata path')
+              msg = BytesParser().parsebytes(archive.read(metadata[0]))
+              if msg.get_all('Name') != ['saltext-onec'] or msg.get_all('Version') != [tag[1:]]:
+                  sys.exit('Project name or version mismatch')
+          path.rename(Path('dist') / wheel)
+          print(wheel, digest)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print('wheel=' + wheel, file=output)
+              print('sha256=' + digest, file=output)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ github.run_id }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    needs: verify
+    if: github.event_name == 'release' || inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/saltext-onec/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel-${{ github.run_id }}
+          path: dist
+          digest-mismatch: error
+      - name: Recheck the single distribution before publishing
+        shell: bash
+        env:
+          WHEEL: ${{ needs.verify.outputs.wheel }}
+          SHA256: ${{ needs.verify.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cd dist
+          shopt -s dotglob nullglob
+          files=(*)
+          [[ ${#files[@]} == 1 && ${files[0]} == "$WHEEL" && -f "$WHEEL" && ! -L "$WHEEL" ]]
+          printf '%s  %s\n' "$SHA256" "$WHEEL" | sha256sum --strict --check -
+      - name: Publish with PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          verify-metadata: true
+          skip-existing: false
