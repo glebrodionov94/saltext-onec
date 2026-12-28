@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.onec.clients import admin, rac
-from saltext.onec.utils.errors import InvocationError
+from saltext.onec.utils.errors import InvocationError, PartialChangeError
 from saltext.onec.utils.transport import (
     CommandError,
     SettingsError,
@@ -213,9 +213,27 @@ def test_plain_password_must_be_confirmed(plain, cluster):
             raise CommandError(f"RAC_AUTH_{scope.upper()}: rejected")
 
     plain.hook = reject_login
-    with pytest.raises(CommandError, match="ADMIN_UNCONFIRMED.*password"):
+    with pytest.raises(PartialChangeError, match="ADMIN_UNCONFIRMED.*password") as exc:
         admin.admin_present(plain, "peer", "peer", cluster, auth="boss", test=False)
     assert plain.writes == ["register"]
+    assert exc.value.changes == {"scope": scope, "added": "peer", "unversioned": True}
+    assert "private" not in str(exc.value) + str(exc.value.changes)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        SettingsError("RAC_ACCESS_DENIED: private"),
+        CommandError("RAC_AUTH_AGENT: private"),
+    ],
+)
+def test_plain_refusal_never_reconciles(plain, error):
+    plain.ack = error
+    with pytest.raises(type(error), match="^" + str(error).partition(":")[0]) as exc:
+        admin.admin_present(plain, "peer", "peer", auth="boss", test=False)
+    assert "private" not in str(exc.value)
+    assert not isinstance(exc.value, PartialChangeError)
+    assert plain.writes == ["register"] and plain.calls[-1][2] == "register"
 
 
 def test_plain_uncertain_bootstrap_does_not_send_future_login(plain):
@@ -295,7 +313,7 @@ def test_plain_error_not_success(plain, ack):
     [[], ["pwd", "pwd"], ["os", "bogus"], "pwd,os", ["pwd"], ["os"], [["pwd"]]],
 )
 def test_invalid_methods_rejected_before_io(plain, methods):
-    with pytest.raises(SettingsError, match="ADMIN_METHOD"):
+    with pytest.raises(InvocationError, match="ADMIN_METHOD"):
         admin.admin_present(
             plain,
             "peer",

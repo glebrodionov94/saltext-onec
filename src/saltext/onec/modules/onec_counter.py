@@ -15,8 +15,10 @@ def list_(cluster, auth=None, profile=None, connection=None):
     """List resource counters for a cluster UUID.
 
     Return names, collection intervals, groups, filter types and metric flags.
-    Descriptions and filter expressions are omitted. ``auth`` names a cluster
-    credential in Pillar.
+    Each row retains flat strings and adds typed ``settings`` for updates.
+    Descriptions and filter expressions are omitted. For a selected group,
+    ``filter_type`` is inventory-only because its expression is private.
+    ``auth`` names a cluster credential in Pillar.
 
     CLI Example:
 
@@ -38,8 +40,9 @@ def update(
     Pass the exact ``name`` and a ``settings`` mapping. Omitted metric flags are
     preserved. Remove dependent limits before changing a counter; its selection
     cannot be changed here. ``auth`` names a Pillar credential. Return the updated
-    name and field names, or ``{}`` if unchanged. ``test=True`` only plans the
-    update.
+    name and typed ``fields`` (old/new for changed keys), or ``{}`` if
+    unchanged. Incomplete metric snapshots block replacement, not a matching
+    bound counter. ``test=True`` only plans the update.
 
     CLI Example:
 
@@ -68,8 +71,9 @@ def ensure(
     For creation, supply ``collection_time``, ``group``, ``filter_type`` and at
     least one enabled metric in ``settings``. Selection filters require
     ``filter``. Changes to counters with dependent limits are refused. ``auth``
-    names a Pillar credential. Return the created or updated name and field names,
-    or ``{}`` if unchanged. ``test=True`` only plans the change.
+    names a Pillar credential. Return the created or updated name and typed
+    ``fields`` (old/new, sensitive values redacted), or ``{}`` if unchanged.
+    ``test=True`` only plans the change.
 
     CLI Example:
 

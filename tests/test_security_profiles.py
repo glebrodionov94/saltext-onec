@@ -3,6 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.onec.modules import onec_profile as api
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 C = "12345678-1234-1234-1234-123456789abc"
@@ -62,9 +63,11 @@ def test_revoke_exact_entry_without_exposing_values(rac, category, entry, key, t
         text,
         DENY,
         text,
+        *([EMPTY] * 5),
         CommandError("timeout"),
         DENY.replace("aa", "bb"),
         EMPTY.replace("aa", "bb"),
+        *([EMPTY.replace("aa", "bb")] * 5),
         DENY,
         EMPTY,
     ]
@@ -100,7 +103,9 @@ def test_revoke_exact_entry_without_exposing_values(rac, category, entry, key, t
 )
 def test_unsafe_revoke_refused(rac, ver, confirm, data):
     rac.side_effect = [DENY, data]
-    with pytest.raises(SettingsError):
+    with pytest.raises(
+        InvocationError if not ver or confirm != "dummy" else SettingsError
+    ):
         api.revoke("deny", C, "app", "dummy", confirm, ver, test=False)
     assert not any("remove" in c.args[0] for c in rac.call_args_list)
 
@@ -109,9 +114,11 @@ def test_revoke_checks_peers(rac):
     rac.side_effect = [
         DENY,
         "name : peer\n\n" + APP,
+        *([EMPTY] * 5),
         "",
         DENY.replace("aa", "bb"),
         EMPTY.replace("aa", "bb"),
+        *([EMPTY.replace("aa", "bb")] * 5),
     ]
     with pytest.raises(CommandError):
         api.revoke("deny", C, "app", "dummy", "dummy", "aa", test=False)

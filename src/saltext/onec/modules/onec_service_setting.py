@@ -22,7 +22,8 @@ def snapshot(scope, cluster, server=None, auth=None, profile=None, connection=No
     Use ``scope=cluster`` without ``server`` or ``scope=server`` with a server
     UUID. ``auth`` names a Pillar credential. Return ``settings`` with identities
     and ``data_version``, excluding paths. A snapshot without a version cannot
-    guard a write. Refresh after each change.
+    guard a write. Modern rows for service 18 and a named infobase retain raw
+    fields alongside typed ``settings`` for reuse. Refresh after each change.
 
     CLI Example:
 
@@ -53,7 +54,8 @@ def ensure(
     transfer options for ``scope=cluster`` or a server UUID and size or speed
     options for ``scope=server``. Optionally pin the snapshot version with
     ``expected_data_version``. ``auth`` names a Pillar credential. Return a change
-    mapping or ``{}`` if unchanged. ``test=True`` only plans. Never modify active
+    mapping with typed ``fields`` (old/new by option), or ``{}`` if unchanged.
+    ``test=True`` only plans. Never modify active
     settings or activate changes.
 
     CLI Example:
@@ -87,7 +89,7 @@ def update(
     Use the exact ``infobase_name`` and scope-specific ``settings``. Supply a
     server UUID only for ``scope=server``. Optionally pass the list version as
     ``expected_data_version``. ``auth`` names a Pillar credential. Return the
-    setting UUID and changed fields, or ``{}`` if unchanged. Active settings
+    setting UUID and typed old/new ``fields``, or ``{}`` if unchanged. Active settings
     cannot be changed. ``test=True`` only plans the update.
 
     CLI Example:
@@ -121,7 +123,8 @@ def remove(
     Warning: deletion discards the stored setting. Pass a server UUID only for
     ``scope=server``. From the same snapshot, use the setting UUID as ``confirm``
     and the list version as ``expected_data_version``. ``auth`` names a Pillar
-    credential. Return the removed UUID or ``{}`` if absent. Active settings are
+    credential. Return the removed UUID and typed ``fields`` with null new
+    values, or ``{}`` if absent. Active settings are
     protected. ``test=True`` only plans removal.
 
     CLI Example:

@@ -43,7 +43,7 @@ def writes(run):
 
 def test_create_then_noop(api):
     m, rac = api
-    rac.side_effect = [V, V, ACK, LOW + V, LOW + V, LOW + V]
+    rac.side_effect = [V, V, ACK, LOW + "data-version : bb", LOW + V, LOW + V]
     assert m.ensure(**K, settings=LOWER)
     assert not writes(rac)
     assert m.ensure(**K, settings=LOWER, test=False)["created"] == ID
@@ -87,11 +87,7 @@ def test_create_then_noop(api):
 )
 def test_invalid_before_rac(api, bad):
     m, rac = api
-    with pytest.raises(
-        InvocationError
-        if "test" in bad or "service-data-access-speed" in bad.get("settings", {})
-        else SettingsError
-    ):
+    with pytest.raises(InvocationError):
         m.ensure(**{**K, "settings": LOWER, **bad})
     rac.assert_not_called()
 
@@ -209,7 +205,7 @@ def test_remove_and_repeat(api):
 def test_remove_guard(api, data, confirm, v):
     m, rac = api
     rac.return_value = data + V
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError if v is None else SettingsError):
         m.remove(**K, confirm=confirm, expected_data_version=v, test=False)
     assert not writes(rac)
 
@@ -261,7 +257,11 @@ def test_activate_exact_cluster_snapshot_only(api):
 def test_block_unreviewed_scope(api, before, ids, version):
     m, rac = api
     rac.return_value = before + V
-    with pytest.raises(SettingsError):
+    with pytest.raises(
+        InvocationError
+        if not ids or len(ids) != len(set(ids)) or version is None
+        else SettingsError
+    ):
         m.activate_cluster(C, ids, version, test=False)
     assert not writes(rac)
 
@@ -355,7 +355,7 @@ def test_insert_cannot_ignore_an_unreadable_identity(api, code):
 def test_server_settings_cannot_be_activated_by_cluster_api(api):
     m, rac = api
     server = m._api("server", C, S, None, None)
-    with pytest.raises(SettingsError, match="SERVICE_CONFIRM"):
+    with pytest.raises(InvocationError, match="SERVICE_CONFIRM"):
         server.activate_cluster([ID], "aa", False)
     rac.assert_not_called()
 
@@ -403,3 +403,280 @@ def test_server_new_version_is_not_activation_or_a_retry(api, monkeypatch, actio
             "--server=" + S,
             "--get-data-version",
         ]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"expected_data_version": False},
+        {"expected_data_version": "xyz"},
+        {"server": "bad"},
+        {"settings": {"max_service_data_size": True}},
+        {"service": "18"},
+        {"infobase_name": ""},
+    ],
+)
+def test_invalid_before_credentials(api, bad):
+    module, rac = api
+    client = module._Client({}, {}, None)
+    rac.side_effect = AssertionError("unexpected I/O")
+    with pytest.raises(InvocationError):
+        module.ensure(**{**K, "settings": LOWER, **bad})
+    client.auth.assert_not_called()
+    rac.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["insert", "update", "remove", "apply"])
+@pytest.mark.parametrize(
+    "failure", ["ack", "version", "permission", "parse", "transport"]
+)
+def test_service_unconfirmed_once(api, action, failure):
+    m, rac = api
+    before, after = {
+        "insert": (V, LOW + V),
+        "update": (HIGH + V, LOW + V),
+        "remove": (LOW + V, V),
+        "apply": (CLUSTER + V, ACTIVE + V),
+    }[action]
+    ack = ACK.replace("bb", "aa") if action == "insert" else ""
+    if failure == "ack":
+        ack = "setting : CANARY"
+    elif failure == "version":
+        ack = ACK if action == "insert" else "data-version : bb"
+    else:
+        after = {
+            "permission": SettingsError("RAC_ACCESS_DENIED: CANARY"),
+            "parse": "CANARY",
+            "transport": CommandError("RAC_TIMEOUT: CANARY"),
+        }[failure]
+    rac.side_effect = [before, ack, after]
+    with pytest.raises(CommandError, match="SERVICE_UNCONFIRMED") as exc:
+        if action == "apply":
+            m.activate_cluster(C, [ID], "aa", test=False)
+        elif action == "remove":
+            m.remove(**K, confirm=ID, expected_data_version="aa", test=False)
+        else:
+            m.ensure(**K, settings=LOWER, test=False)
+    assert "CANARY" not in str(exc.value)
+    assert len(writes(rac)) == 1 and not hasattr(exc.value, "changes")
+
+
+@pytest.mark.parametrize(
+    "peer",
+    [
+        f"setting : {C}\n\n",
+        LOW.replace(ID, C).replace("ERP", "erp"),
+        LOW.replace(ID, C).replace("ERP", "other").replace("18", "018"),
+        LOW.replace(ID, C).replace("ERP", "other").replace("active : no\n", ""),
+        LOW.replace(ID, C)
+        .replace("ERP", "other")
+        .replace("active : no", "active : maybe"),
+        LOW.replace(ID, C)
+        .replace("ERP", "other")
+        .replace("service :", f"server_uuid : {C}\nservice :"),
+        LOW.replace(ID, C)
+        .replace("ERP", "other")
+        .replace("service :", f"infobase : {S}\nservice :"),
+    ],
+)
+@pytest.mark.parametrize("operation", ["list", "snapshot", "update"])
+def test_complete_peer_identity(api, monkeypatch, peer, operation):
+    from saltext.onec.modules import onec_service as inventory
+
+    module, rac = api
+    monkeypatch.setattr(inventory, "_Client", module._Client)
+    rac.return_value = HIGH + peer + ("" if operation == "list" else V)
+    with pytest.raises(SettingsError):
+        if operation == "list":
+            inventory.server_settings(C, S)
+        elif operation == "snapshot":
+            module.snapshot("server", C, S)
+        else:
+            module.update(**K, settings=LOWER, test=False)
+    assert rac.call_count == 1 and not writes(rac)
+
+
+def test_cluster_activation_matching_scope_and_peer(api):
+    module, rac = api
+    peer = ACTIVE.replace(ID, S).replace("ERP", "Peer")
+    scoped = (CLUSTER + peer).replace("service :", f"cluster : {C.upper()}\nservice :")
+    rac.side_effect = [scoped + V, "", ACTIVE + peer + V]
+    assert module.activate_cluster(C, [ID], "aa", test=False) == {"activated": [ID]}
+    assert len(writes(rac)) == 1
+
+
+def test_cluster_activation_rejects_foreign_active_peer(api):
+    module, rac = api
+    peer = (
+        ACTIVE.replace(ID, S)
+        .replace("ERP", "Peer")
+        .replace("service :", f"cluster_uuid : {S}\nservice :")
+    )
+    rac.return_value = CLUSTER + peer + V
+    with pytest.raises(SettingsError, match="SERVICE_SCOPE"):
+        module.activate_cluster(C, [ID], "aa", test=False)
+    assert not writes(rac)
+
+
+@pytest.mark.parametrize(
+    "scope,raw,values",
+    [
+        ("server", LOW, {"max_service_data_size": 123, **LOWER}),
+        (
+            "server",
+            LOW.replace("size : 123", "size : 0"),
+            {"max_service_data_size": 0, **LOWER},
+        ),
+        (
+            "cluster",
+            CLUSTER,
+            {
+                "number_of_days_before_data_transfer": 7,
+                "number_of_days_for_request_statistics_accumulation": 100,
+                "number_of_requests_to_change_access_speed": 2,
+                "service_data_write_servers_priority": "first-with-high-speed-data-access",
+            },
+        ),
+    ],
+)
+def test_typed_settings_roundtrip_without_writes(api, scope, raw, values):
+    import json
+
+    module, rac = api
+    rac.return_value = raw + V
+    server = S if scope == "server" else None
+    (row,) = module.snapshot(scope, C, server)["settings"]
+    assert row["settings"] == values
+    assert all(row[k] == str(v) for k, v in values.items())
+    assert "private" not in str(row)
+    kw = dict(
+        scope=scope,
+        cluster=C,
+        server=server,
+        service=18,
+        infobase_name=row["infobase_name"],
+        settings=json.loads(json.dumps(row["settings"])),
+    )
+    assert module.ensure(**kw) == module.update(**kw, test=False) == {}
+    assert not writes(rac)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        LOW.replace("size : 123", "size : 9223372036854775808"),
+        LOW.replace("low", "CANARY"),
+        LOW.replace("size : 123", "size : -1"),
+        LOW.replace("size : 123", "size : 01"),
+    ],
+)
+def test_invalid_provider_values_not_published(api, raw):
+    module, rac = api
+    rac.return_value = raw + V
+    with pytest.raises(SettingsError, match="SERVICE_SCHEMA") as exc:
+        module.snapshot("server", C, S)
+    assert "CANARY" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "action,before,after,old,new",
+    [
+        ("insert", "", LOW, None, 123),
+        ("update", LOW.replace("size : 123", "size : 0"), LOW, 0, 123),
+        ("remove", LOW, "", 123, None),
+    ],
+)
+def test_stable_typed_field_changes(api, action, before, after, old, new):
+    module, rac = api
+    ack = ACK.replace("bb", "aa") if action == "insert" else ""
+    rac.side_effect = [before + V, before + V, ack, after + V, after + V]
+
+    def change(test):
+        if action == "remove":
+            return module.remove(**K, confirm=ID, expected_data_version="aa", test=test)
+        return module.ensure(**K, settings={"max_service_data_size": 123}, test=test)
+
+    preview = change(True)
+    assert not writes(rac)
+    actual = change(False)
+    expected = {"max_service_data_size": {"old": old, "new": new}}
+    if action == "remove":
+        expected["service_data_access_speed"] = {"old": "low", "new": None}
+    assert preview["fields"] == actual["fields"] == expected
+    assert "private" not in str(actual)
+    assert change(False) == {} and len(writes(rac)) == 1
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "max-service-data-size : CANARY",
+        "service-data-access-speed : low",
+        "scalability : CANARY",
+    ],
+)
+def test_cluster_read_rejects_mixed_or_invalid_peer_fields(api, extra):
+    from saltext.onec.clients.inventory import inventory
+
+    module, rac = api
+    peer = (
+        ACTIVE.replace(ID, S).replace("ERP", "Peer").replace("scalability : no", extra)
+    )
+    rac.side_effect = [CLUSTER + peer, CLUSTER + peer + V]
+    for reader in (
+        lambda: inventory(
+            module._Client({}, {}, None), "service-setting-cluster", C, None, None
+        ),
+        lambda: module.snapshot("cluster", C),
+    ):
+        with pytest.raises(SettingsError) as exc:
+            reader()
+        assert "CANARY" not in str(exc.value)
+    assert not writes(rac)
+
+
+@pytest.mark.parametrize("ack", [None, b"CANARY", {}, "setting : " + C])
+def test_invalid_update_ack_does_not_confirm_matching_readback(api, ack):
+    module, rac = api
+    rac.side_effect = [HIGH + V, ack, LOW + V]
+    with pytest.raises(CommandError, match="SERVICE_UNCONFIRMED") as exc:
+        module.update(**K, settings=LOWER, test=False)
+    assert "CANARY" not in str(exc.value) and len(writes(rac)) == 1
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_state_uses_typed_plan_and_never_activates(api, monkeypatch, failed):
+    from saltext.onec.states import onec_service_setting as state
+
+    module, rac = api
+    monkeypatch.setattr(
+        state, "__salt__", {"onec_service_setting.update": module.update}
+    )
+    monkeypatch.setattr(state, "__opts__", dict(module.__opts__, test=True))
+    supplied = {"max_service_data_size": 0}
+    target = LOW.replace("size : 123", "size : 0")
+    rac.side_effect = [
+        LOW + V,
+        LOW + V,
+        LOW + V,
+        "",
+        CommandError("RAC_AUTH: CANARY") if failed else target + V,
+        target + V,
+    ]
+    expected = module.update(**K, settings=supplied)
+    plan = state.managed("lab-capacity", **K, settings=supplied)
+    assert plan["result"] is None and plan["changes"] == expected
+    assert not writes(rac)
+    state.__opts__["test"] = False
+    result = state.managed("lab-capacity", **K, settings=supplied)
+    if failed:
+        assert result["result"] is False and result["changes"] == {}
+        assert "SERVICE_UNCONFIRMED" in result["comment"] and "CANARY" not in str(
+            result
+        )
+    else:
+        assert result["result"] is True and result["changes"] == expected
+        repeat = state.managed("lab-capacity", **K, settings=supplied)
+        assert repeat["result"] is True and repeat["changes"] == {}
+    assert supplied == {"max_service_data_size": 0}
+    assert [cmd[1] for cmd in writes(rac)] == ["update"]

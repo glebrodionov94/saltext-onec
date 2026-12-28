@@ -15,7 +15,8 @@ def list_(cluster, auth=None, profile=None, connection=None):
 
     Use a trusted ``profile`` or ``connection`` mapping, not both. Set ``auth``
     to a credential name in Pillar ``onec:credentials``. Use the returned
-    ``manager`` UUID, not the PID, for detail queries.
+    ``manager`` UUID, not the PID, for detail queries. Duplicate identities
+    or a conflicting cluster invalidate the entire reply.
 
     CLI Example:
 

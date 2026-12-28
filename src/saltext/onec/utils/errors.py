@@ -32,6 +32,14 @@ class CommandError(SaltCommandError, RuntimeError):
     """Safe CLI diagnostic."""
 
 
+class PartialChangeError(CommandError):
+    """Only independently verified, allowlisted changes; never the pending plan."""
+
+    def __init__(self, message, changes):
+        super().__init__(message)
+        self.changes = changes
+
+
 class ExportDirectoryRequired(CommandError):
     """The platform appended the inventory filename to the requested --out."""
 

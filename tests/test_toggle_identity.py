@@ -6,6 +6,7 @@ import pytest
 
 from saltext.onec.clients import servers
 from saltext.onec.modules import onec_server as api
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 C = "10000000-0000-0000-0000-000000000001"
@@ -72,7 +73,7 @@ def test_moved_before_plan_noop_wait_or_write(client, op, enabled, preview, old,
 )
 def test_invalid_expectation_before_io(client, op, host, port):
     client.run.return_value = inventory("yes")
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         op(client, C, S, expected_agent_host=host, expected_agent_port=port)
     client.auth.assert_not_called()
     client.run.assert_not_called()
@@ -131,7 +132,10 @@ def test_disable_rechecks_full_inventory_on_each_poll(client, monkeypatch, after
 @pytest.mark.parametrize("reply", ["", CommandError("RAC_TIMEOUT: lost")])
 def test_verify_endpoint_after_single_write(client, op, old, new, host, reply):
     before = inventory(old)
-    preflight = ["", "", "", "", "", before] if op is api.disable else []
+    proc = f"process : {C}\nserver : {S}\nconnections : 0"
+    preflight = (
+        [proc, proc, "", "", "", "", proc, proc, before] if op is api.disable else []
+    )
     after = inventory(new).replace("worker.lab", host)
     client.run.side_effect = [before, *preflight, reply, after]
     if host == "replacement.lab":

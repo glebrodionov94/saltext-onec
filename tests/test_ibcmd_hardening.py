@@ -148,7 +148,7 @@ def test_ambiguous_windows_paths_fail_before_io(monkeypatch, value):
 
     monkeypatch.setattr(ibcmd, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(ibcmd, "Path", NoIOPath)
-    with pytest.raises(transport.SettingsError, match="IBCMD_PATH"):
+    with pytest.raises(transport.InvocationError, match="IBCMD_PATH"):
         ibcmd._path(value, new=True)
 
 

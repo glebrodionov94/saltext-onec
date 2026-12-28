@@ -395,14 +395,14 @@ class RacTest(unittest.TestCase):
 
     def test_admin_removal_after_lost_reply(self):
         self.credentials["boss"] = {"user": "boss", "password": "protected"}
-        data = "name : boss\nread-only : no\n\nname : other\nread-only : no\n\ndata-version : abc"
+        data = "name : boss\nauth : pwd\nread-only : no\n\nname : other\nread-only : no\n\ndata-version : abc"
         with patch.object(
             RacClient,
             "run",
             side_effect=[
                 data,
                 CommandError("lost"),
-                "name : boss\nread-only : no\n\ndata-version : def",
+                "name : boss\nauth : pwd\nread-only : no\n\ndata-version : def",
             ],
         ) as run:
             self.assertTrue(

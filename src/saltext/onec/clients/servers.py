@@ -5,12 +5,37 @@ import time
 from ipaddress import IPv4Address
 
 from saltext.onec.clients.workload import snapshot as _snapshot
-from saltext.onec.utils.errors import is_refusal
+from saltext.onec.utils.errors import InvocationError, PartialChangeError, is_refusal
 from saltext.onec.utils.normalization import options
 from saltext.onec.utils.parser import canonical_id as _uuid
 from saltext.onec.utils.parser import created_id, rows
 from saltext.onec.utils.transport import CommandError, SettingsError
-from saltext.onec.utils.validation import _test, _text
+from saltext.onec.utils.validation import _test, _text, input_id
+
+
+def _ref(value):
+    if value is not None and (
+        not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", value)
+    ):
+        raise InvocationError("AUTH_INVALID: expected credential reference")
+    return value
+
+
+def _input_text(value):
+    try:
+        return _text(value)
+    except SettingsError:
+        raise InvocationError("INPUT_INVALID: invalid setting text") from None
+
+
+def _expected(host, port):
+    if host is None and port is None:
+        return None
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise InvocationError(
+            "Expected agent host and integer agent port (1-65535) together"
+        )
+    return _input_text(host).casefold(), port
 
 
 def _agent(host, port, span):
@@ -26,21 +51,33 @@ def _agent(host, port, span):
             raise SettingsError("Invalid IPv4 agent address") from None
     if type(port) is not int or not 1 <= port <= 65535:
         raise SettingsError("Invalid agent port")
+    return _range(span, port)
+
+
+def _range(span, port=None):
     if not re.fullmatch(r"[1-9][0-9]{0,4}:[1-9][0-9]{0,4}", _text(span)):
         raise SettingsError("Expected one port range: min:max")
     lo, hi = map(int, span.split(":"))
-    if not lo <= hi <= 65535 or lo <= port <= hi:
+    if not lo <= hi <= 65535 or (port is not None and lo <= port <= hi):
         raise SettingsError("Invalid or conflicting port range")
     return lo, hi
 
 
 def _flags(client, cluster, auth, test):
     _test(test)
-    return ["--cluster=" + _uuid(cluster), *client.auth(auth, scope="cluster")]
+    return ["--cluster=" + input_id(cluster), *client.auth(_ref(auth), scope="cluster")]
 
 
 def _endpoint(row):
     return row["agent-host"].casefold(), int(row["agent-port"])
+
+
+def _validated_endpoint(row):
+    port = row.get("agent-port", "")
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", port):
+        raise SettingsError("Invalid inventory agent port")
+    _agent(row.get("agent-host"), int(port), row.get("port-range"))
+    return _endpoint(row)
 
 
 def _inventory(client, flags):
@@ -52,19 +89,63 @@ def _inventory(client, flags):
         _uuid(row["server"])
         if "cluster" in row and "--cluster=" + _uuid(row["cluster"]) != flags[0]:
             raise SettingsError("SERVER_SCOPE: conflicting cluster")
-        port = row.get("agent-port", "")
-        if not re.fullmatch(r"[1-9][0-9]{0,4}", port):
-            raise SettingsError("Invalid inventory agent port")
-        _agent(row.get("agent-host"), int(port), row.get("port-range"))
+        endpoint = _validated_endpoint(row)
         if (
             row.get("using") not in ("main", "normal")
             or row.get("enabled") not in ("yes", "no")
             or not row.get("status")
-            or _endpoint(row) in endpoints
+            or endpoint in endpoints
         ):
             raise SettingsError("Incomplete or ambiguous server inventory")
-        endpoints.add(_endpoint(row))
+        endpoints.add(endpoint)
     return {row["server"]: row for row in result}
+
+
+def _check_manager(row, port, lo, hi):
+    manager = row.get("cluster-port", "0")
+    if not re.fullmatch(r"[0-9]{1,5}", manager) or int(manager) > 65535:
+        raise SettingsError("SERVER_INVENTORY: invalid cluster port")
+    if lo <= int(manager) <= hi or port == int(manager):
+        raise SettingsError("SERVER_CONFLICT: cluster port conflict on this host")
+
+
+def _check_ports(inventory, host, port, bounds, target=None):
+    lo, hi = bounds
+    for uid, row in inventory.items():
+        if row["agent-host"].casefold() != host.casefold():
+            continue
+        _check_manager(row, port, lo, hi)
+        if uid == target:
+            continue
+        left, right = _range(row["port-range"])
+        if (
+            left <= port <= right
+            or lo <= int(row["agent-port"]) <= hi
+            or max(left, lo) <= min(right, hi)
+        ):
+            raise SettingsError("SERVER_CONFLICT: agent or worker port on this host")
+
+
+def _check_range_update(client, flags, detail, span):
+    uid = detail["server"]
+    host, port = _validated_endpoint(detail)
+    bounds = _range(span, port)
+    _check_manager(detail, port, *bounds)
+    inventory = _inventory(client, flags)
+    row = inventory.get(uid)
+    if (
+        not row
+        or _endpoint(row) != (host, port)
+        or row["port-range"] != detail["port-range"]
+        or (
+            "cluster-port" in detail
+            and "cluster-port" in row
+            and row["cluster-port"] != detail["cluster-port"]
+        )
+    ):
+        raise SettingsError("RAC_IDENTITY_CONFLICT: inconsistent server inventory")
+    _check_ports(inventory, host, port, bounds, uid)
+    return host, port
 
 
 def _peers(inventory, target):
@@ -124,13 +205,16 @@ def present(
     test=True,
 ):
     """Register a normal worker. Never update or change an existing role."""
-    lo, hi = _agent(agent_host, agent_port, port_range)
+    try:
+        lo, hi = _agent(agent_host, agent_port, port_range)
+        extra = _settings(settings)
+    except SettingsError as exc:
+        raise InvocationError("SERVER_INVALID: invalid registration arguments") from exc
     desired = {
         "agent-host": agent_host,
         "agent-port": str(agent_port),
         "port-range": port_range,
     }
-    extra = _settings(settings)
     expected = {**desired, **extra}
     flags = _flags(client, cluster, auth, test)
     before = _inventory(client, flags)
@@ -144,15 +228,7 @@ def present(
                 raise SettingsError("Server settings conflict; use server_managed")
             return {}
 
-    for row in before.values():
-        if row["agent-host"].casefold() == agent_host.casefold():
-            left, right = map(int, row["port-range"].split(":"))
-            if (
-                left <= agent_port <= right
-                or lo <= int(row["agent-port"]) <= hi
-                or max(left, lo) <= min(right, hi)
-            ):
-                raise SettingsError("Agent or worker port conflict on this host")
+    _check_ports(before, agent_host, agent_port, (lo, hi))
 
     metadata = {}
     desired.update({"using": "normal", **extra})
@@ -184,6 +260,20 @@ def present(
                 or _peers(after, uid) != before
             ):
                 raise CommandError("Server registration changed during startup")
+        if after[uid]["status"] == "unavailable":
+            # Never include the raw inventory or optional creation fields here.
+            registered = after[uid]
+            confirmed = dict(
+                server=uid,
+                agent_host=registered["agent-host"],
+                agent_port=registered["agent-port"],
+                port_range=registered["port-range"],
+                using=registered["using"],
+            )
+            raise PartialChangeError(
+                "SERVER_UNAVAILABLE: registered but not active; inspect agent before retrying",
+                {"server": {"old": None, "new": confirmed}},
+            )
         if after[uid]["status"] != "active":
             raise CommandError(
                 "Server registered but not active; inspect agent before retrying"
@@ -206,14 +296,14 @@ class _TimedReads:
 def _policy(wait, timeout, interval, scope):
     _test(wait)
     if scope not in ("cluster", "server"):
-        raise SettingsError("DRAIN_INVALID: activity_scope must be cluster or server")
+        raise InvocationError("DRAIN_INVALID: activity_scope must be cluster or server")
     if (
         type(timeout) is not int
         or not 1 <= timeout <= 3600
         or type(interval) is not int
         or not 1 <= interval <= 300
     ):
-        raise SettingsError(
+        raise InvocationError(
             "DRAIN_INVALID: integer timeout 1..3600 and interval 1..300 required"
         )
 
@@ -228,8 +318,6 @@ def _observe(client, flags, before, uid, *, cluster_wide=False):
 
 
 def _quiet(client, flags, before, uid, scope, wait, timeout, interval):
-    if scope == "cluster" and not wait:
-        return _cluster_idle(client, flags, before, uid)
     deadline = time.monotonic() + timeout if wait else None
     reader = _TimedReads(client, deadline) if wait else client
     while True:
@@ -251,14 +339,14 @@ def _quiet(client, flags, before, uid, scope, wait, timeout, interval):
 
 
 def workload(client, cluster, server, auth=None):
-    uid = _uuid(server)
+    uid = input_id(server)
     flags = _flags(client, cluster, auth, True)
     return _observe(client, flags, _inventory(client, flags), uid)
 
 
 def wait_idle(client, cluster, server, auth=None, drain_timeout=120, drain_interval=5):
     _policy(True, drain_timeout, drain_interval, "server")
-    uid = _uuid(server)
+    uid = input_id(server)
     flags = _flags(client, cluster, auth, True)
     return _quiet(
         client,
@@ -287,38 +375,6 @@ def _guard(client, flags, before, uid, scope, wait, timeout, interval):
     _quiet(client, flags, before, uid, scope, wait, timeout, interval)
 
 
-def _cluster_idle(client, flags, before, uid):
-    # The platform maintains AgentStandardCall on an otherwise empty cluster.
-    # Account for each one by process UUID; unknown connections always block.
-    from .clusters import _agent_call
-
-    def internal_calls():
-        if rows(client.run(["session", "list", *flags]), "session")[0]:
-            raise SettingsError("Cluster sessions prevent this operation")
-        calls = {}
-        for conn in rows(client.run(["connection", "list", *flags]), "connection")[0]:
-            if not _agent_call(conn) or conn.get("blocked-by-ls") != "0":
-                raise SettingsError("Cluster connections prevent this operation")
-            calls[_uuid(conn["connection"])] = _uuid(conn["process"])
-        return calls
-
-    calls = internal_calls()
-    processes, _ = rows(
-        client.run(["process", "list", *flags, "--server=" + uid]), "process"
-    )
-    for item in processes:
-        pid = _uuid(item["process"])
-        count = sum(owner == pid for owner in calls.values())
-        if _uuid(item.get("server", uid)) != uid or item.get("connections") != str(
-            count
-        ):
-            raise SettingsError("Worker process ownership or load is unsafe")
-    if internal_calls() != calls:
-        raise SettingsError("Connection inventory changed during preflight")
-    if _inventory(client, flags) != before:
-        raise SettingsError("Server inventory changed during preflight")
-
-
 def _toggle(
     client,
     cluster,
@@ -334,17 +390,8 @@ def _toggle(
     expected_agent_port=None,
 ):
     _policy(wait_idle, drain_timeout, drain_interval, activity_scope)
-    expected_endpoint = None
-    if expected_agent_host is not None or expected_agent_port is not None:
-        if (
-            type(expected_agent_port) is not int
-            or not 1 <= expected_agent_port <= 65535
-        ):
-            raise SettingsError(
-                "Expected agent host and integer agent port (1-65535) together"
-            )
-        expected_endpoint = (_text(expected_agent_host).casefold(), expected_agent_port)
-    uid = _uuid(server)
+    expected_endpoint = _expected(expected_agent_host, expected_agent_port)
+    uid = input_id(server)
     flags = _flags(client, cluster, auth, test)
     before = _inventory(client, flags)
     if uid not in before:
@@ -447,10 +494,10 @@ def absent(
     activity_scope="cluster",
 ):
     """Remove only the explicitly confirmed UUID, never a replacement at its address."""
-    uid = _uuid(server)
+    uid = input_id(server)
     _policy(wait_idle, drain_timeout, drain_interval, activity_scope)
-    if _uuid(confirm) != uid:
-        raise SettingsError("Removal confirmation must match server UUID")
+    if input_id(confirm) != uid:
+        raise InvocationError("Removal confirmation must match server UUID")
     flags = _flags(client, cluster, auth, test)
     before = _inventory(client, flags)
     if uid not in before:

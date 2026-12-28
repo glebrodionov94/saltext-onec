@@ -3,7 +3,13 @@
 import re
 from copy import deepcopy
 
-from .errors import WRITE_ERRORS, SaltCommandError, SaltInputError, diagnostic
+from .errors import (
+    WRITE_ERRORS,
+    PartialChangeError,
+    SaltCommandError,
+    SaltInputError,
+    diagnostic,
+)
 from .targets import TargetError, resolve, worker
 from .transport import CommandError, SettingsError, bind
 from .validation import write_policy
@@ -116,7 +122,12 @@ def _apply(salt, opts, fn, params, scope, by_server, label_only):
                 args.pop("agent_host"),
                 args.pop("agent_port"),
             )
-            if server is None and host is None and port is not None:
+            if (
+                server is None
+                and host is None
+                and port is not None
+                and not fn.startswith("onec_rule.")
+            ):
                 host = name
             args["server"] = worker(
                 salt, args["cluster"], server, host, port, args.get("auth"), profile
@@ -143,6 +154,22 @@ def _apply(salt, opts, fn, params, scope, by_server, label_only):
         return ret
     except (SaltCommandError, SaltInputError) as exc:
         ret["comment"] = diagnostic(exc)
+        if not test and isinstance(exc, PartialChangeError):
+            try:
+                _check_changes(
+                    exc.changes,
+                    False,
+                    require_version=(
+                        params.get("write_policy") == "strict"
+                        or params.get("expected_data_version") is not None
+                    ),
+                )
+            except TargetError:
+                ret["comment"] = (
+                    "INVALID_RESULT: invalid partial change; inspect actual state"
+                )
+                return ret
+            ret["changes"] = deepcopy(exc.changes)
         if not test and isinstance(exc, CommandError):
             ret["comment"] += "; check actual state before retrying"
         return ret

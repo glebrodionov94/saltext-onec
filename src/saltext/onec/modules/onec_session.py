@@ -3,10 +3,8 @@
 from saltext.onec.clients import session as _session
 from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.utils.normalization import public as _public
-from saltext.onec.utils.parser import canonical_id as _id
-from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import bind as _bind
-from saltext.onec.utils.validation import _text
+from saltext.onec.utils.validation import input_id as _input_id
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_session"
@@ -34,7 +32,8 @@ def list_(
 
     Optionally restrict the query to an ``infobase`` UUID. The local filters
     ``user_name``, ``host`` and ``app_id`` must all match exactly when supplied.
-    Set ``auth`` to a credential name in Pillar ``onec:credentials``.
+    The ``session_id`` is decimal text, preserving leading zeros. Use the
+    ``session`` UUID for detail requests. ``auth`` names a Pillar credential.
 
     CLI Example:
 
@@ -44,15 +43,11 @@ def list_(
     """
     profile = _bind(__opts__, profile, connection)
     filters = {
-        key: _text(value, empty=key == "user-name")
+        key: _session.input_text(value, empty=key == "user-name")
         for key, value in [("user-name", user_name), ("host", host), ("app-id", app_id)]
         if value is not None
     }
     rows = _session.sessions(_client(profile), cluster, infobase, auth)
-    if infobase is not None and any(
-        r.get("infobase", "").lower() != infobase.lower() for r in rows
-    ):
-        raise _Invalid("SESSION_CONFLICT: unexpected infobase")
     return _public(
         [row for row in rows if all(row.get(k) == v for k, v in filters.items())]
     )
@@ -90,7 +85,7 @@ def terminate(
     Terminate one verified interactive session in the specified cluster.
 
     There is no test mode: this ends the session immediately. Check ``list``
-    and ``info`` first. Repeat the lowercase ``session`` UUID in ``confirm``
+    and ``info`` first. Repeat the ``session`` UUID in ``confirm``
     and supply the expected ``infobase`` UUID to guard against a mismatch.
     ``error_message`` gives the reason, not advance notice. ``auth`` names a
     credential in Pillar ``onec:credentials``.
@@ -105,11 +100,14 @@ def terminate(
         salt-call --local onec_session.terminate cluster="$CLUSTER" session="$SESSION" infobase="$IB" confirm="$CONFIRM_SESSION" profile=lab auth=cluster_admin
     """
     profile = _bind(__opts__, profile, connection)
+    cluster = _input_id(cluster)
+    sid = _session.confirmed_id(session, confirm)
+    if infobase is not None:
+        infobase = _input_id(infobase)
+    if error_message is not None:
+        error_message = _session.input_text(error_message)
     with _writer(__opts__):
-        if confirm != session:
-            raise _Invalid("Confirm exact session UUID")
         client = _client(profile)
-        sid = _id(session)
         return _session.terminate_session(
-            client, cluster, sid, confirm, auth, infobase, error_message
+            client, cluster, sid, sid, auth, infobase, error_message
         )

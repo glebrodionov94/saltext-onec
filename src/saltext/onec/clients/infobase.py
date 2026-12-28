@@ -3,14 +3,20 @@
 import re
 import time
 
-from saltext.onec.utils.errors import WRITE_ERRORS, is_refusal
+from saltext.onec.utils.errors import (
+    WRITE_ERRORS,
+    InvocationError,
+    PartialChangeError,
+    is_refusal,
+)
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import created_id as _created_id
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import VersionConflict
-from saltext.onec.utils.validation import _test, _text
+from saltext.onec.utils.validation import _test, input_id
+from saltext.onec.utils.validation import _text as _rac_text
 from saltext.onec.utils.validation import write_policy as _policy
 
 from . import updates
@@ -26,6 +32,20 @@ from .common import (
 )
 
 
+def _text(value, empty=False):
+    try:
+        return _rac_text(value, empty)
+    except _Invalid:
+        raise InvocationError("INPUT_INVALID: invalid RAC string") from None
+
+
+def _reference(value):
+    if value is not None and (
+        not isinstance(value, str) or not re.fullmatch("[A-Za-z0-9_-]+", value)
+    ):
+        raise InvocationError("INPUT_INVALID: invalid credential reference")
+
+
 def _check_scope(rows, cluster_flag):
     # Cluster-scoped RAC output may omit the cluster, but may not contradict it.
     if any(
@@ -37,6 +57,7 @@ def _check_scope(rows, cluster_flag):
 
 def infobases(client, cluster, auth=None):
     """List registrations, not physical databases."""
+    _reference(auth)
     out = client.run(
         ["infobase", "summary", "list", _cluster(cluster), *client.auth(auth)],
     )
@@ -53,7 +74,32 @@ def _registrations(entries):
 
 def infobase_info(client, cluster, infobase, auth=None, *, allow_plain=False):
     """Get non-secret connection identity and blocking settings."""
-    return _detail(client, cluster, infobase, auth, allow_plain=allow_plain)
+    _reference(auth)
+    row = _detail(client, cluster, input_id(infobase), auth, allow_plain=allow_plain)
+    row.pop("descr", None)
+    row["settings"] = {
+        key: values[row[key]]
+        for key, values in _SWITCHES.items()
+        if row.get(key) in values
+        and (key != "license-distribution" or row["data-version"] is not None)
+    }
+    return row
+
+
+_SWITCHES = {
+    "sessions-deny": {"on": True, "off": False},
+    "scheduled-jobs-deny": {"on": True, "off": False},
+    "license-distribution": {"allow": True, "deny": False},
+}
+
+
+def _property_diff(row, desired):
+    if any(
+        key in desired and row.get(key) not in values
+        for key, values in _SWITCHES.items()
+    ):
+        raise _Invalid("RAC_UNSUPPORTED: missing or unknown infobase switch")
+    return _diff(row, desired)
 
 
 def _detail(client, cluster, infobase, auth, *, allow_plain, private_plain=False):
@@ -71,6 +117,7 @@ def _detail(client, cluster, infobase, auth, *, allow_plain, private_plain=False
         allow_plain=allow_plain,
     )
     _check_scope([row], _cluster(cluster))
+    _version_guard(row, row["data-version"], {})
     if private_plain and row["data-version"] is None:
         return row  # Never project a plain write snapshot or publish the raw row.
     return _pick(
@@ -88,7 +135,7 @@ def _verification_schedule(delays):
         or any(type(d) is not int or not 1 <= d <= 60 for d in delays)
         or sum(delays) > 300
     ):
-        raise _Invalid(
+        raise InvocationError(
             "VERIFY_DELAYS: use up to 10 integer waits of 1..60 seconds, total at most 300"
         )
     return (0, *delays)
@@ -130,18 +177,31 @@ def _comparable(row):
     }
 
 
+class _RegistrationDiff(dict):
+    """Keep the resolved target separate from native RAC option deltas."""
+
+    def __init__(self, changes, cluster, row):
+        super().__init__(changes)
+        self.target = {
+            "cluster": _id(cluster),
+            "name": row["name"],
+            "infobase": row["infobase"],
+        }
+
+
 def _plain_update(client, cluster, uid, auth, row, desired, test):
-    changes = _diff(row, desired)
+    changes = _property_diff(row, desired)
     if not changes:
         return {}
     flags = [_cluster(cluster), "--infobase=" + _id(uid), *client.auth(auth)]
-    return updates.plain_update(
+    result = updates.plain_update(
         client, "infobase", cluster, flags, [], row, changes, test
     )
+    return _RegistrationDiff(result, cluster, row)
 
 
 def _registration_diff(row, desired, test):
-    changes = _diff(row, desired)
+    changes = _property_diff(row, desired)
     if changes and row.get("data-version") is None:
         if not test:
             raise _Invalid(
@@ -151,9 +211,32 @@ def _registration_diff(row, desired, test):
     return changes
 
 
+def _confirmed_properties(before, after, desired):
+    # A missing field or changed binding makes attribution unsafe. Only accept
+    # a subset of the requested transitions with the other fields unchanged.
+    matched = {
+        key: value
+        for key, value in desired.items()
+        if after.get(key) == value and before[key] != value
+    }
+    if _comparable(after) != _comparable({**before, **matched}):
+        return {}
+    result = {}
+    for key, value in matched.items():
+        if key == "descr":
+            result[key] = {"changed": True}
+        elif (
+            key in _SWITCHES
+            and value in _SWITCHES[key]
+            and before[key] in _SWITCHES[key]
+        ):
+            result[key.replace("-", "_")] = {"old": before[key], "new": value}
+    return result
+
+
 def _update_once(client, args, read, before, desired):
     try:
-        _, status = _write_once(client, args)
+        reply, status = _write_once(client, args)
     except VersionConflict as conflict:
         try:
             read()
@@ -163,10 +246,24 @@ def _update_once(client, args, read, before, desired):
 
     # Verify both the requested changes and every other observable field.
     try:
-        if _comparable(read()) == _comparable({**before, **desired}):
-            return status
+        after = read()
     except (_Failed, _Invalid):
-        pass
+        after = None
+    if after is not None:
+        if _comparable(after) == _comparable({**before, **desired}):
+            return status
+        if isinstance(reply, str) and not reply.strip():
+            partial = _confirmed_properties(before, after, desired)
+            if partial:
+                cluster = _id(args[2].removeprefix("--cluster="))
+                partial["target"] = {
+                    "cluster": cluster,
+                    "name": before["name"],
+                    "infobase": before["infobase"],
+                }
+                raise PartialChangeError(
+                    "RAC_UNCONFIRMED: only some infobase properties verified", partial
+                )
     raise _unconfirmed(
         "Update not confirmed; inspect registration and settings", status
     )
@@ -198,10 +295,10 @@ def infobase_present(
     _text(name)
     _text(locale)
     if dbms not in ("PostgreSQL", "MSSQLServer"):
-        raise _Invalid("IB_DBMS: expected PostgreSQL or MSSQLServer")
+        raise InvocationError("IB_DBMS: expected PostgreSQL or MSSQLServer")
     if dbms == "MSSQLServer":
         if db_credential is None:
-            raise _Invalid("MSSQL_AUTH: supply a SQL login via db_credential")
+            raise InvocationError("MSSQL_AUTH: supply a SQL login via db_credential")
         if not re.fullmatch(
             r"[a-zA-Z0-9_-]{1,128}", _text(db_name)
         ) or db_name.casefold() in {
@@ -210,9 +307,11 @@ def infobase_present(
             "msdb",
             "tempdb",
         }:
-            raise _Invalid("MSSQL_DATABASE: expected a non-system database identifier")
+            raise InvocationError(
+                "MSSQL_DATABASE: expected a non-system database identifier"
+            )
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", _text(db_server)):
-            raise _Invalid(
+            raise InvocationError(
                 "MSSQL_SERVER: expected a host name or IPv4, not a connection string"
             )
     fixed = {
@@ -221,13 +320,15 @@ def infobase_present(
         "db-server": _text(db_server),
         "db-name": _text(db_name),
     }
-    db_login = []
-    if db_credential is not None:
-        fixed["db-user"] = client.entry(db_credential)[0]
     desired = _properties(
         scheduled_jobs_deny, sessions_deny, license_distribution, descr
     )
+    _reference(auth)
+    _reference(db_credential)
     flags = [_cluster(cluster), *client.auth(auth)]
+    db_login = []
+    if db_credential is not None:
+        fixed["db-user"] = client.entry(db_credential)[0]
 
     def read(uid, *, allow_plain=True):
         row = _detail(
@@ -264,7 +365,7 @@ def infobase_present(
                     client, args, lambda: read(uid, allow_plain=False), row, desired
                 )
             )
-        return changes
+        return _RegistrationDiff(changes, cluster, row) if changes else {}
     if dbms == "MSSQLServer" and sessions_deny is not None:
         raise _Invalid(
             "IB_SESSIONS: sessions_deny on MSSQLServer creation is not qualified; no registration attempted"
@@ -274,7 +375,24 @@ def infobase_present(
         if user != fixed["db-user"]:
             raise _Invalid("RAC_IDENTITY_CONFLICT: database credential user changed")
         db_login = ["--db-pwd=" + password]
-    changes = {"created": name, "create_database": create_database}
+    changes = {
+        "created": name,
+        "create_database": create_database,
+        "target": {
+            "cluster": _id(cluster),
+            "name": name,
+            "dbms": dbms,
+            "db-server": db_server,
+            "db-name": db_name,
+        },
+        "settings": {
+            key: _SWITCHES[key][value]
+            for key, value in desired.items()
+            if key in _SWITCHES
+        },
+    }
+    if "descr" in desired:
+        changes["descr"] = {"changed": True}
     if test:
         return changes
     args = [
@@ -301,7 +419,8 @@ def infobase_present(
             ) from None
         if created is None:
             changes["reconciled_without_uuid"] = True
-    for delay in schedule:
+    acknowledged = created
+    for attempt, delay in enumerate(schedule, 1):
         if delay:
             time.sleep(delay)
         try:
@@ -327,12 +446,26 @@ def infobase_present(
                 "RAC_IDENTITY_CONFLICT: unexpected registrations after create; inspect registration and physical DB"
             )
         try:
-            if not _diff(read(created), desired):
+            row = read(created)
+            if not _diff(row, desired):
                 return dict(changes, infobase=created)
         except _Failed:
             continue
         except _Invalid:
             break
+        if attempt == len(schedule) and acknowledged == created:
+            raise PartialChangeError(
+                "RAC_UNCONFIRMED: registration verified; inspect settings and physical DB",
+                {
+                    "created": name,
+                    "infobase": created,
+                    "target": {
+                        "cluster": _id(cluster),
+                        "name": name,
+                        "infobase": created,
+                    },
+                },
+            )
     raise _unconfirmed(
         "Unconfirmed create; inspect registration and physical DB before another apply",
         status,
@@ -398,22 +531,21 @@ def _check_idle(client, flags, uid):
     for row in sessions:
         if (
             row.get("app-id") != "RAS"
+            or row.get("application", "RAS") != "RAS"
             or row.get("user-name") != ""
             or row.get("blocked-by-dbms") != "0"
             or row.get("blocked-by-ls") != "0"
             or not _positive_number(row.get("session-id"))
+            or row.get("session-number", row["session-id"]) != row["session-id"]
         ):
             raise _Invalid(blocked)
-        expected = (
-            _id(row.get("connection")),
-            _id(row.get("process")),
-            row["session-id"],
-        )
+        expected = row
     connections = inventory("connection")
     for row in connections:
         pid = _id(row.get("process"))
         if (
             row.get("blocked-by-ls") != "0"
+            or ("app-id" in row and row["app-id"] != row.get("application"))
             or row.get("blocked-by-dbms", "0") != "0"
             or row.get("user-name", "") != ""
         ):
@@ -421,6 +553,8 @@ def _check_idle(client, flags, uid):
         if (
             row.get("application") == "JobScheduler"
             and row.get("conn-id") == row.get("session-number") == "0"
+            and "session" not in row
+            and "session-id" not in row
         ):
             continue
         if (
@@ -431,11 +565,16 @@ def _check_idle(client, flags, uid):
             if inventory("session") or inventory("connection") != connections:
                 raise _Invalid(blocked)
             continue
-        actual = (row["connection"], pid, row.get("session-number"))
         if (
-            row.get("application") != "RAS"
+            expected is None
+            or row.get("application") != "RAS"
             or not _positive_number(row.get("conn-id"))
-            or actual != expected
+            or row["connection"] != _id(expected.get("connection"))
+            or pid != _id(expected.get("process"))
+            or row.get("session-number") != expected["session-id"]
+            or ("session" in row and row["session"].lower() != expected["session"])
+            or ("session-id" in row and row["session-id"] != expected["session-id"])
+            or ("conn-id" in expected and expected["conn-id"] != row["conn-id"])
         ):
             raise _Invalid(blocked)
         expected = None
@@ -446,9 +585,10 @@ def _check_idle(client, flags, uid):
 def infobase_absent(client, name, cluster, infobase, auth=None, test=True):
     """Unregister only by matching exact name and UUID. No database destruction."""
     _test(test)
-    uid = _id(infobase)
+    _text(name)
+    uid = input_id(infobase)
     entries = infobases(client, cluster, auth)
-    item = _named(entries, _text(name))
+    item = _named(entries, name)
     if not item and not any(r["infobase"] == uid for r in entries):
         return {}
     if not item or item["infobase"] != uid:
@@ -499,7 +639,8 @@ def _properties(scheduled_jobs_deny, sessions_deny, license_distribution, descr)
 
 
 def lookup(client, cluster, name, auth=None):
-    return _named(infobases(client, cluster, auth), _text(name))
+    _text(name)
+    return _named(infobases(client, cluster, auth), name)
 
 
 def update(
@@ -521,14 +662,22 @@ def update(
         scheduled_jobs_deny, sessions_deny, license_distribution, descr
     )
     if not desired:
-        raise _Invalid("INPUT_INVALID: specify at least one infobase property")
+        raise InvocationError("INPUT_INVALID: specify at least one infobase property")
+    if infobase is not None:
+        infobase = input_id(infobase)
+    try:
+        _version_guard({}, expected_data_version, {})
+    except _Invalid:
+        raise InvocationError(
+            "VERSION_INVALID: expected a hexadecimal data_version string"
+        ) from None
     entry = lookup(client, cluster, name, auth)
     if not entry:
         raise _Invalid(
             "RAC_NOT_FOUND: registration does not exist; managed never creates"
         )
     uid = entry["infobase"]
-    if infobase is not None and _id(infobase) != uid:
+    if infobase is not None and infobase != uid:
         raise _Invalid("RAC_IDENTITY_CONFLICT: different registration")
 
     def read(*, allow_plain=False):
@@ -564,4 +713,4 @@ def update(
         ]
         args += _options({k: desired[k] for k in changes})
         changes.update(_update_once(client, args, read, row, desired))
-    return changes
+    return _RegistrationDiff(changes, cluster, row) if changes else {}

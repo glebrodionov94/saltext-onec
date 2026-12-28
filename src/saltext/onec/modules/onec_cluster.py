@@ -50,6 +50,8 @@ def info(cluster, profile=None, connection=None):
     ``connection``. Returns a mapping of cluster settings and ``data_version``.
     A missing version blocks strict updates; see ``onec_cluster.update``.
 
+    Reuse nonempty typed ``settings`` for update, not the flat inventory.
+
     CLI Example:
 
     .. code-block:: bash
@@ -64,13 +66,13 @@ def info(cluster, profile=None, connection=None):
         cluster,
         allow_plain=True,
     )
-    return _public(
-        _pick(
-            [row],
-            "cluster name host port data-version security-level load-balancing-mode kill-problem-processes kill-by-memory-with-dump allow-access-right-audit-events-recording "
-            + " ".join(sorted(_settings._COUNTS["cluster"])),
-        )[0]
-    )
+    detail = _pick(
+        [row],
+        "cluster name host port data-version security-level load-balancing-mode kill-problem-processes kill-by-memory-with-dump allow-access-right-audit-events-recording "
+        + " ".join(sorted(_settings._COUNTS["cluster"])),
+    )[0]
+    detail["settings"] = _settings._projection("cluster", row)
+    return _public(detail)
 
 
 def update(

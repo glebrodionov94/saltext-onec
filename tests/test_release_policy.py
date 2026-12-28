@@ -5,6 +5,7 @@ import pytest
 
 from saltext.onec.modules import onec_counter as counter
 from saltext.onec.modules import onec_profile as profile
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 C = "12345678-1234-1234-1234-123456789abc"
@@ -16,8 +17,12 @@ CFG = {
     "filter": "test-person",
     "duration": True,
 }
+
+OTHER_METRICS = "memory read write duration-dbms dbms-bytes service call number-of-active-sessions number-of-sessions".split()
 FILTERED = (
-    "name : test\ngroup : users\ncollection-time : 60\nfilter-type : all-selected\nfilter : test-person\nduration : analyze\ncpu-time : not-analyze\n\n"
+    "name : test\ngroup : users\ncollection-time : 60\nfilter-type : all-selected\nfilter : test-person\nduration : analyze\ncpu-time : not-analyze\n"
+    + "".join(f"{key} : not-analyze\n" for key in OTHER_METRICS)
+    + "\n"
     + V
 )
 
@@ -42,7 +47,7 @@ def test_filtered_counter_preserves_selection(rac, kind):
         row,
         V,
         "",
-        row.replace("not-analyze", "analyze"),
+        row.replace("cpu-time : not-analyze", "cpu-time : analyze"),
     ]
     cfg = {**CFG, "filter_type": kind}
     assert "test-person" not in str(counter.ensure("test", C, cfg, test=False))
@@ -66,7 +71,11 @@ def test_filtered_counter_preserves_selection(rac, kind):
 )
 def test_no_accidental_filter_replacement(change, rac):
     rac.side_effect = [FILTERED, V]
-    with pytest.raises(SettingsError):
+    with pytest.raises(
+        SettingsError
+        if "group" in change or change.get("filter_type") == "all"
+        else InvocationError
+    ):
         counter.update("test", C, change, test=False)
     assert all(c.args[0][1] == "list" for c in rac.call_args_list)
 
@@ -132,7 +141,7 @@ def test_grant_exact_hash_no_leak(rac, category):
 )
 def test_fail_closed_hash(rac, cat, digest, confirm, version):
     rac.side_effect = ["name : p\naddin : list\n" + V, V]
-    with pytest.raises(SettingsError):
+    with pytest.raises(SettingsError if version == "bb" else InvocationError):
         profile.ensure_hash("p", C, cat, "tool", digest, confirm, version, test=False)
     assert all("update" not in c.args[0] for c in rac.call_args_list)
 

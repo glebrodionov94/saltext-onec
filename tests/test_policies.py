@@ -23,6 +23,9 @@ BOUND = "name : observe\naction : none\ncounter : monitor\nduration : 120\n"
 V = "data-version : 01"
 
 
+OTHER_METRICS = "memory read write duration-dbms dbms-bytes service call number-of-active-sessions number-of-sessions".split()
+
+
 def versioned(row):
     return row + "\n" + V
 
@@ -49,9 +52,7 @@ def api(name, monkeypatch, *responses):
 )
 def test_invalid_counter(bad, monkeypatch):
     mod, run = api("counter", monkeypatch, V)
-    with pytest.raises(
-        InvocationError if "duration" in bad or "cpu_time" in bad else SettingsError
-    ):
+    with pytest.raises(InvocationError):
         mod.ensure("monitor", C, bad, test=False)
     assert all(c.args[0][1] == "list" for c in run.call_args_list)
 
@@ -82,7 +83,7 @@ def test_noop(mode, name, settings, row, monkeypatch):
 )
 def test_no_interruption(action, monkeypatch):
     mod, run = api("limit", monkeypatch, V, versioned(PRESENT))
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         mod.ensure("observe", C, {**LIMIT, "action": action}, test=False)
     assert all(c.args[0][1] == "list" for c in run.call_args_list)
 
@@ -110,7 +111,7 @@ def test_unconfirmed(monkeypatch):
 
 def test_profile_no_privilege_grant(monkeypatch):
     mod, run = api("profile", monkeypatch, "name : restricted\npriv : no\n" + V)
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         mod.update("restricted", C, {"priv": True}, test=False)
     assert all(c.args[0][1] == "list" for c in run.call_args_list)
 
@@ -133,7 +134,11 @@ def test_profile_versions_and_partial_change(monkeypatch):
 
 
 def test_partial_update_preserves_counter_and_limit_fields(monkeypatch):
-    counter = PRESENT + "descr : Проверка\n"
+    counter = (
+        PRESENT
+        + "descr : Проверка\n"
+        + "".join(f"{key} : not-analyze\n" for key in OTHER_METRICS)
+    )
     expected = counter.replace("cpu-time : not-analyze", "cpu-time : analyze")
     mod, run = api(
         "counter", monkeypatch, versioned(counter), V, "", versioned(expected)
@@ -141,7 +146,11 @@ def test_partial_update_preserves_counter_and_limit_fields(monkeypatch):
     assert mod.update("monitor", C, {"cpu_time": True}, test=False)
     cmd = run.call_args_list[2].args[0]
     assert "--duration=analyze" in cmd and "--descr=Проверка" in cmd
-    limit = BOUND + "cpu-time : 14\nerror-message : Message\n"
+    limit = (
+        BOUND
+        + "cpu-time : 14\nerror-message : Message\n"
+        + "".join(f"{key} : 0\n" for key in OTHER_METRICS)
+    )
     mod, run = api(
         "limit",
         monkeypatch,

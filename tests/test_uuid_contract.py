@@ -6,7 +6,7 @@ import pytest
 
 from saltext.onec.clients import clusters, rules, session
 from saltext.onec.utils import parser, targets
-from saltext.onec.utils.transport import SettingsError
+from saltext.onec.utils.errors import InvocationError, SettingsError
 
 NIL = "00000000-0000-0000-0000-000000000000"
 C = "11111111-1234-4321-8123-123456789abc"
@@ -32,7 +32,7 @@ def test_no_write_to_nil_cluster():
 def test_no_session_lookup_with_nil_target():
     client = Mock()
     client.auth.return_value = []
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         session.terminate_session(client, C, NIL, NIL)
     client.run.assert_not_called()
 

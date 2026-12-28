@@ -3,7 +3,12 @@
 import re
 import sys
 
-from saltext.onec.utils.errors import is_refusal
+from saltext.onec.utils.errors import (
+    InvocationError,
+    PartialChangeError,
+    diagnostic,
+    is_refusal,
+)
 from saltext.onec.utils.parser import _blocks
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import created_id as _created_id
@@ -11,7 +16,7 @@ from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import CommandError as _Failed
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import VersionConflict, VersionFlagUnsupported
-from saltext.onec.utils.validation import _test, _text
+from saltext.onec.utils.validation import _test, _text, input_id
 
 from .common import (
     _cluster,
@@ -142,14 +147,14 @@ def rules(client, cluster, server, auth=None, *, allow_plain=True):
     """List rules in RAC order (position 0 first)."""
     return _fetch_rules(
         client,
-        [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)],
+        [_cluster(cluster), "--server=" + input_id(server), *client.auth(auth)],
         allow_plain=allow_plain,
     )[0]
 
 
 def info(client, cluster, server, rule, auth=None):
     """Look up the requested UUID in the validated server inventory."""
-    uid = _id(rule)
+    uid = input_id(rule)
     for row in rules(client, cluster, server, auth):
         if row["rule"] == uid:
             return row
@@ -190,7 +195,7 @@ def start_edit(client, cluster, server, auth, allow_unversioned):
     """Negotiate once, never on a failed write or a later verification read."""
     if not _test(allow_unversioned):
         return None
-    flags = [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
+    flags = [_cluster(cluster), "--server=" + input_id(server), *client.auth(auth)]
     try:
         data, version = _fetch_rules(client, flags)
     except VersionFlagUnsupported:
@@ -210,16 +215,24 @@ def start_edit(client, cluster, server, auth, allow_unversioned):
 def _edit_inventory(client, cluster, server, auth, initial):
     if initial is not None:
         return initial
-    flags = [_cluster(cluster), "--server=" + _id(server), *client.auth(auth)]
+    flags = [_cluster(cluster), "--server=" + input_id(server), *client.auth(auth)]
     data, version = _fetch_rules(client, flags)
     return flags, data, version
+
+
+def _failure_code(exc):
+    if isinstance(exc, VersionConflict):
+        return "RAC_VERSION_CONFLICT"
+    return str(exc).partition(":")[0] if is_refusal(exc) else "RULE_UNCONFIRMED"
 
 
 def _unchanged(client, flags, rows, progress):
     try:
         current = _plain_list(client, flags)
-    except (_Invalid, _Failed):
-        raise _Failed(f"RULE_UNCONFIRMED: preflight read failed; {progress}") from None
+    except (_Invalid, _Failed) as exc:
+        raise _Failed(
+            f"{_failure_code(exc)}: preflight read failed; {progress}"
+        ) from None
     if current != rows:
         raise _Failed(f"RULE_CONFLICT: unversioned inventory changed; {progress}")
 
@@ -285,11 +298,27 @@ def remove(client, cluster, server, rule, auth=None, test=True, *, initial=None)
     )
 
 
+def validate_rules(desired, *, plain=False):
+    if not isinstance(desired, list):
+        raise InvocationError("INPUT_INVALID: expected ordered list")
+    try:
+        want = [_rule(d, plain=plain) for d in desired]
+    except _Invalid as error:
+        raise InvocationError(str(error)) from None
+    if any(x in want[:i] for i, x in enumerate(want)):
+        raise InvocationError("INPUT_INVALID: Duplicate desired rules")
+    return want
+
+
+def validate_position(position):
+    if position is not None and (type(position) is not int or position < 0):
+        raise InvocationError("Expected a non-negative integer position")
+
+
 def _target(client, cluster, server, rule, position, auth, test, *, absent, initial):
     _test(test)
-    spec = _rule(rule, plain=initial is not None and initial[2] is None)
-    if position is not None and (type(position) is not int or position < 0):
-        raise _Invalid("Expected a non-negative integer position")
+    (spec,) = validate_rules([rule], plain=initial is not None and initial[2] is None)
+    validate_position(position)
     flags, rows, v = _edit_inventory(client, cluster, server, auth, initial)
     want = [_spec(row) for row in rows]
     matches = [i for i, current in enumerate(want) if current == spec]
@@ -329,11 +358,7 @@ def rules_managed(
     """Reconcile ordered rules, without applying cluster-wide changes implicitly."""
     _test(test)
     _test(prune)
-    if not isinstance(desired, list):
-        raise _Invalid("Expected ordered list")
-    want = [_rule(d, plain=initial is not None and initial[2] is None) for d in desired]
-    if any(x in want[:i] for i, x in enumerate(want)):
-        raise _Invalid("Duplicate desired rules")
+    want = validate_rules(desired, plain=initial is not None and initial[2] is None)
     flags, rows, v = _edit_inventory(client, cluster, server, auth, initial)
     steps = _plan(rows, want, prune)
     return _execute_plan(client, flags, rows, v, want, steps, test)
@@ -355,6 +380,19 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
         changes["unversioned"] = True
     if test:
         return changes
+    confirmed = []
+    try:
+        return _run_steps(client, flags, rows, v, want, steps, changes, confirmed)
+    except (_Invalid, _Failed) as exc:
+        if not confirmed:
+            raise
+        raise PartialChangeError(
+            diagnostic(exc), {"rules": {"operations": confirmed}}
+        ) from None
+
+
+def _run_steps(client, flags, rows, v, want, steps, changes, confirmed):
+    plain = v is None
     for verified, (action, pos, uid) in enumerate(steps):
         expected = [(_spec(row), row["rule"]) for row in rows]
         opts = list(flags) if plain else [*flags, _version(v)]
@@ -395,18 +433,10 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
             _unchanged(client, flags, rows, warning)
         try:
             reply = client.run(args)
-        except VersionConflict:
-            if not verified:
-                raise
-            raise VersionConflict(
-                f"RAC_VERSION_CONFLICT: {progress}; re-read rules before retrying"
-            ) from None
         except _Invalid as exc:
             if not verified:
                 raise
-            if str(exc).partition(":")[0] == "RAC_ACCESS_DENIED":
-                raise _Invalid(f"RAC_ACCESS_DENIED: {warning}") from None
-            raise _Invalid(unconfirmed) from None
+            raise _Failed(f"{_failure_code(exc)}: {warning}") from None
         except _Failed as exc:
             code = str(exc).partition(":")[0]
             # A matching concurrent change cannot confirm an explicitly rejected edit.
@@ -418,8 +448,12 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
             if plain:
                 # No server-side version check: another writer might have won.
                 raise _Failed(unconfirmed) from None
-            if action == "insert" and code == "RAC_STDERR":
-                raise _Failed(f"{unconfirmed}; write error: RAC_STDERR") from None
+            if action == "insert" and code in {
+                "RAC_STDERR",
+                "RAC_DECODE",
+                "RAC_OUTPUT_LIMIT",
+            }:
+                raise _Failed(f"{unconfirmed}; write error: {code}") from None
             reply = None
             changes["reconciled_after_error"] = True
         try:
@@ -448,14 +482,20 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
                 elif acknowledged and acknowledged != uid:
                     raise _Failed(unconfirmed)
         except (_Failed, _Invalid) as exc:
-            if verified and str(exc).partition(":")[0] == "RAC_ACCESS_DENIED":
-                raise _Failed(f"RAC_ACCESS_DENIED: {warning}") from None
-            raise _Failed(unconfirmed) from None
+            code = _failure_code(exc) if verified else "RULE_UNCONFIRMED"
+            raise _Failed(f"{code}: {warning}") from None
         if len(rows) != len(expected) or any(
             _spec(r) != spec or (rid and rid != r["rule"])
             for r, (spec, rid) in zip(rows, expected)
         ):
             raise _Failed(unconfirmed)
+        confirmed.append(
+            {
+                "action": action,
+                "rule": rows[pos]["rule"] if action == "insert" else uid,
+                "position": pos,
+            }
+        )
     if [_spec(r) for r in rows] != want:
         raise _Failed("Rule list not confirmed")
     return changes
@@ -464,6 +504,6 @@ def _execute_plan(client, flags, rows, v, want, steps, test):
 def apply_rules(client, cluster, confirm, mode="partial", auth=None):
     """Explicit cluster-wide activation, including pending rules on other servers."""
     if _id(cluster) != confirm or mode not in ("partial", "full"):
-        raise _Invalid("Confirm cluster UUID and mode")
+        raise InvocationError("Confirm cluster UUID and mode")
     client.run(["rule", "apply", _cluster(cluster), "--" + mode, *client.auth(auth)])
     return {"submitted": mode}

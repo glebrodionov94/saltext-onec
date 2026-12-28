@@ -65,7 +65,10 @@ class InfobaseTests(unittest.TestCase):
         ) as run:
             self.assertEqual(
                 self.apply(license_distribution=True),
-                {"license_distribution": {"old": "deny", "new": "allow"}},
+                {
+                    "target": {"cluster": C, "name": "demo", "infobase": S},
+                    "license_distribution": {"old": "deny", "new": "allow"},
+                },
             )
             self.assertEqual(self.apply(license_distribution=True), {})
             self.assertEqual(sum("update" in c.args[0] for c in run.call_args_list), 1)

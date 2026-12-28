@@ -30,7 +30,7 @@ function Assert-LocalPath([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force
     while ($null -ne $item) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point.' }
-        if ($item.PSIsContainer) { $item = $item.Parent } else { $item = $item.Directory }
+        if ($item -is [IO.DirectoryInfo]) { $item = $item.Parent } else { $item = $item.Directory }
     }
 }
 $smoke = [IO.Path]::Combine($PSScriptRoot, 'smoke_readonly.py')

@@ -6,6 +6,7 @@ import pytest
 
 from saltext.onec.clients import session
 from saltext.onec.clients.runtime import Runtime
+from saltext.onec.utils.errors import SaltInputError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 C, P, IB, X, S = (f"{n:08x}-abcd-4abc-8abc-abcdefabcdef" for n in range(1, 6))
@@ -177,7 +178,7 @@ def test_write_access_denied_is_not_reconciled(mode, row):
 )
 def test_unsupported_inventory_scope_never_reaches_rac(mode, filters):
     runtime = fixture_runtime("")
-    with pytest.raises(SettingsError) as exc:
+    with pytest.raises(SaltInputError) as exc:
         runtime.inventory(mode, **filters)
     assert "private" not in str(exc.value)
     assert not actions(runtime)
@@ -185,7 +186,7 @@ def test_unsupported_inventory_scope_never_reaches_rac(mode, filters):
 
 def test_unknown_detail_rejected_before_rac():
     runtime = fixture_runtime(f"private: {P}")
-    with pytest.raises(SettingsError) as exc:
+    with pytest.raises(SaltInputError) as exc:
         runtime.info("private", P)
     assert "private" not in str(exc.value)
     assert not actions(runtime)

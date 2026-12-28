@@ -15,8 +15,9 @@ def list_(cluster, auth=None, profile=None, connection=None):
     """List resource limits for a cluster UUID.
 
     Return limit names, counter bindings, actions and metric thresholds.
-    Descriptions and error messages are omitted. ``auth`` names a cluster
-    credential in Pillar.
+    Rows retain flat strings and add typed ``settings`` for observation limits;
+    other actions have an empty projection. Descriptions and error messages
+    are omitted. ``auth`` names a cluster credential in Pillar.
 
     CLI Example:
 
@@ -38,8 +39,9 @@ def update(
     Pass non-negative integers in ``settings`` for the exact limit ``name``.
     Omitted thresholds are preserved. Only ``action: none`` is supported; the
     counter cannot be changed. ``auth`` names a Pillar credential. Return the
-    updated name and field names, or ``{}`` if unchanged. ``test=True`` only plans
-    the update.
+    updated name and typed ``fields`` (old/new for changed keys), or ``{}``
+    after checking the binding even on a match. Incomplete metric snapshots
+    block replacement. ``test=True`` only plans the update.
 
     CLI Example:
 
@@ -68,8 +70,9 @@ def ensure(
     For creation, supply an existing ``counter``, ``action: none`` and a positive
     threshold in ``settings``. The counter must analyze each metric with a nonzero
     threshold. This limit does not interrupt work. ``auth`` names a Pillar
-    credential. Return the created or updated name and field names, or ``{}`` if
-    unchanged. ``test=True`` only plans the change.
+    credential. Return the created or updated name and typed ``fields``
+    (old/new, sensitive values redacted), or ``{}`` if unchanged. ``test=True``
+    only plans the change.
 
     CLI Example:
 

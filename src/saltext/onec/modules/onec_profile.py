@@ -39,7 +39,9 @@ def update(
     Set only explicit ``false`` values in ``settings``. Use the exact security
     profile ``name`` and a Pillar reference for ``auth``. Warning: applying
     restrictions can break dependent applications. Return the updated name and
-    field names, or ``{}`` if unchanged. ``test=True`` only plans the change.
+    typed ``fields`` (old/new for changed flags), or ``{}`` if unchanged.
+    Check visible list-mode ACLs before and after a write. ``test=True`` only
+    plans the change.
 
     CLI Example:
 
@@ -85,8 +87,10 @@ def info(name, cluster, auth=None, profile=None, connection=None):
     """Inspect a security profile by exact name and cluster UUID.
 
     Return restriction flags, access modes and the profile ``data_version``,
-    excluding descriptions and role lists. Use this version, not the cluster
-    version, for guarded changes. ``auth`` names a Pillar credential.
+    excluding descriptions and role lists. ``settings`` contains only flags
+    already set to false; true flags cannot be granted by ``update``. An empty
+    projection is not an update request. Use the profile version, not the
+    cluster version, for guarded changes. ``auth`` names a Pillar credential.
 
     CLI Example:
 
@@ -136,7 +140,8 @@ def revoke(
     name or directory alias in ``confirm`` and use the profile version from
     ``onec_profile.acl`` for ``expected_data_version``. ``auth`` names a Pillar
     credential. Return the revoked entry and category, or ``{}`` if absent.
-    ``test=True`` only plans revocation.
+    Check other visible list-mode ACLs for drift. ``test=True`` only plans
+    revocation.
 
     CLI Example:
 
@@ -216,7 +221,8 @@ def ensure_hash(
     to ``module`` or ``addin``, repeat ``entry`` in ``confirm`` and pass the
     reviewed ACL snapshot version as ``expected_data_version``. ``auth`` names a
     Pillar credential. Return the grant and category or ``{}`` for a match. Never
-    replace a different grant. ``test=True`` only plans the change.
+    replace a different grant. Check other visible list-mode ACLs for drift.
+    ``test=True`` only plans the change.
 
     CLI Example:
 

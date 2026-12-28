@@ -24,7 +24,8 @@ def list_(
     Filter by ``infobase``, ``connection`` or ``session`` UUID. Use ``profile``
     or ``rac_connection`` for RAC settings. ``auth`` names a credential in
     Pillar ``onec:credentials``. The returned list of dictionaries preserves
-    repeated locks and zero UUIDs for unassigned owners.
+    repeated locks and zero UUIDs for unassigned owners. If RAC omits the
+    infobase, its filter is authoritative. Conflicting references fail.
 
     CLI Example:
 

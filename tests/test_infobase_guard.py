@@ -110,3 +110,47 @@ def test_failed_activity_query_never_triggers_drop():
     with pytest.raises(CommandError):
         infobase.infobase_absent(obj, "demo", C, IB, test=False)
     assert all("list" in c.args[0] for c in obj.run.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "sessions,connection,extra",
+    [
+        (SESSION, RAS, f"session : {C}"),
+        (SESSION, RAS, "session-id : 2"),
+        (SESSION, RAS, "session : "),
+        ("", JOB, f"session : {S}"),
+        ("", JOB, "session-id : 7"),
+        ("", JOB, "session-id : 0"),
+    ],
+)
+def test_contradictory_session_never_drops(sessions, connection, extra):
+    obj = client(REG, sessions, connection + "\n" + extra, REG, "", "")
+    with pytest.raises(SettingsError, match="IB_BUSY"):
+        infobase.infobase_absent(obj, "demo", C, IB, test=False)
+    assert all("drop" not in call.args[0] for call in obj.run.call_args_list)
+
+
+def test_consistent_explicit_ras_session():
+    obj = client(REG, SESSION, RAS + f"\nsession : {S.upper()}\nsession-id : 1")
+    assert infobase.infobase_absent(obj, "demo", C, IB)["unregistered"] == IB
+
+
+@pytest.mark.parametrize("extra", ["session-number : 2", "conn-id : 9"])
+def test_reverse_conflict(extra):
+    obj = client(REG, SESSION + "\n" + extra, RAS)
+    with pytest.raises(SettingsError, match="IB_BUSY"):
+        infobase.infobase_absent(obj, "demo", C, IB)
+
+
+@pytest.mark.parametrize(
+    "sessions,connection",
+    [
+        (SESSION + "\napplication : Other", RAS),
+        (SESSION, RAS + "\napp-id : Other"),
+        ("", JOB + "\napp-id : Other"),
+    ],
+)
+def test_contradictory_application_blocks(sessions, connection):
+    obj = client(REG, sessions, connection)
+    with pytest.raises(SettingsError, match="IB_BUSY"):
+        infobase.infobase_absent(obj, "demo", C, IB)

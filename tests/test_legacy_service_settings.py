@@ -8,6 +8,7 @@ from saltext.onec.clients import rac
 from saltext.onec.modules import onec_service as service
 from saltext.onec.modules import onec_service_setting as setting
 from saltext.onec.utils import transport
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 C = "12345678-1234-1234-1234-123456789abc"
@@ -196,9 +197,9 @@ def test_mixed_scope_advertisement_is_not_legacy(cli, snapshot):
     "bad", [None, "server", "00000000-0000-0000-0000-000000000000"]
 )
 def test_server_binding_is_required_before_any_command(cli, bad):
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         setting.snapshot("server", C, server=bad, profile="legacy")
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         service.server_settings(C, bad, profile="legacy")
     cli.assert_not_called()
 

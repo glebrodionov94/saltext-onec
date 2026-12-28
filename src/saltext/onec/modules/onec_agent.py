@@ -3,7 +3,10 @@
 from saltext.onec.clients.common import _diff, _verified_change
 from saltext.onec.clients.common import _options as _flags
 from saltext.onec.clients.rac import RacClient as _Client
+from saltext.onec.clients.servers import _ref
+from saltext.onec.clients.settings import _number
 from saltext.onec.utils.discovery import VERSION as _VERSION
+from saltext.onec.utils.errors import InvocationError as _InvocationError
 from saltext.onec.utils.normalization import options as _options
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.parser import _blocks
@@ -28,12 +31,20 @@ _ALLOWED = {
 
 
 def _read(client, auth):
-    records = list(_blocks(client.run(["agent", "info", *client.auth(auth, "agent")])))
+    records = list(
+        _blocks(client.run(["agent", "info", *client.auth(_ref(auth), "agent")]))
+    )
     if len(records) != 1 or not records[0].get("host") or not records[0].get("port"):
         raise _Invalid("AGENT_INVENTORY: incomplete response")
-    return {
+    if not 1 <= _number(records[0]["port"]) <= 65535:
+        raise _Invalid("AGENT_INVENTORY: invalid port")
+    row = {
         k: v for k, v in records[0].items() if k in _ALLOWED or k in ("host", "port")
     }
+    spec = {key: _number(value) for key, value in row.items() if key in _ALLOWED}
+    if any(not 1 <= value <= 2147483647 for value in spec.values()):
+        raise _Invalid("AGENT_INVENTORY: invalid limit")
+    return dict(row, settings=spec)
 
 
 def info(auth=None, profile=None, connection=None):
@@ -41,7 +52,7 @@ def info(auth=None, profile=None, connection=None):
 
     Select a trusted RAS with ``profile`` or ``connection``, not both. ``auth``
     names an agent credential in Pillar. Returns a mapping with the host, port
-    and available lockout settings.
+    and available limits. Reuse nonempty ``settings`` as integer update input.
 
     CLI Example:
 
@@ -68,7 +79,7 @@ def version(auth=None, profile=None, connection=None):
     """
     profile = _bind(__opts__, profile, connection)
     client = _client(profile)
-    value = client.run(["agent", "version", *client.auth(auth, "agent")]).strip()
+    value = client.run(["agent", "version", *client.auth(_ref(auth), "agent")]).strip()
     if not _VERSION.fullmatch(value):
         raise _Invalid("VERSION_INVALID: unexpected agent version")
     return value
@@ -102,7 +113,9 @@ def update(settings, auth=None, profile=None, test=True, connection=None):
                 type(v) is not int or not 1 <= v <= 2147483647 for v in spec.values()
             )
         ):
-            raise _Invalid("AGENT_INVALID: expected known positive integer settings")
+            raise _InvocationError(
+                "AGENT_INVALID: expected known positive integer settings"
+            )
         client = _client(profile)
         current = _read(client, auth)
         wanted = {k: str(v) for k, v in spec.items()}
@@ -111,10 +124,19 @@ def update(settings, auth=None, profile=None, test=True, connection=None):
             args = [
                 "agent",
                 "update",
-                *client.auth(auth, "agent"),
+                *client.auth(_ref(auth), "agent"),
                 *_flags({k: wanted[k] for k in changes}),
             ]
             if _read(client, auth) != current:
                 raise _Invalid("AGENT_CONFLICT: agent settings changed")
-            _verified_change(client, args, lambda: _read(client, auth), wanted)
+
+            def readback():
+                actual = _read(client, auth)
+                if any(actual[key] != current[key] for key in ("host", "port")):
+                    raise _Invalid("RAC_IDENTITY_CONFLICT: agent endpoint changed")
+                return actual
+
+            changes.update(
+                _verified_change(client, args, readback, wanted, before=current)
+            )
         return _public(changes)

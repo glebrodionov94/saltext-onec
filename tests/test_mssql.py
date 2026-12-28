@@ -8,6 +8,7 @@ import pytest
 from saltext.onec.clients import plain_build, updates
 from saltext.onec.modules import onec_infobase as api
 from saltext.onec.states import onec_infobase as state
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError, _failure
 
 C = "11111111-1234-4321-8123-123456789abc"
@@ -102,7 +103,7 @@ def test_state_create_and_register(cli, create):
 )
 def test_validate_before_network(cli, overrides):
     cli.run.side_effect = AssertionError("Unexpected RAC call")
-    with pytest.raises(SettingsError, match="IB_DBMS|MSSQL_"):
+    with pytest.raises(InvocationError, match="IB_DBMS|MSSQL_"):
         api.ensure(**{**ARGS, **overrides}, test=False)
     assert not cli.mock_calls
 
@@ -185,6 +186,7 @@ def test_qualified_windows_existing_ib(cli, monkeypatch, managed):
     args = dict(name="demo", cluster=C) if managed else ARGS
     args = {**args, "scheduled_jobs_deny": False}
     assert fn(**args, test=False) == {
+        "target": {"cluster": C, "name": ARGS["name"], "infobase": UID},
         "scheduled_jobs_deny": {"old": "on", "new": "off"},
         "unversioned": True,
     }
@@ -276,7 +278,10 @@ def test_exact_legacy_ras_guard(cli, bad):
             api.unregister("demo", C, UID, test=False)
         assert all("drop" not in c.args[0] for c in cli.run.call_args_list)
     else:
-        assert api.unregister("demo", C, UID, test=False) == {"unregistered": UID}
+        assert api.unregister("demo", C, UID, test=False) == {
+            "unregistered": UID,
+            "target": {"cluster": C, "name": "demo", "infobase": UID},
+        }
         calls = [c.args[0] for c in cli.run.call_args_list]
         assert calls[3] == ["agent", "version"]
         assert calls[4] == ["process", "info", "--cluster=" + C, "--process=" + PROC]

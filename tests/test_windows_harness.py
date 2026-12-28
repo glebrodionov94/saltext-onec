@@ -13,6 +13,8 @@ NAME = "Тест: Казань"
 
 def test_approval_and_whatif_precede_private_workspace():
     assert SCRIPT.is_file()
+    # FileInfo.Directory returns a raw DirectoryInfo without provider properties.
+    assert "$item -is [IO.DirectoryInfo]" in SCRIPT.read_text(encoding="ascii")
     text = SCRIPT.read_text(encoding="ascii")
     create = text.index("[IO.Directory]::CreateDirectory")
     assert text.index("if (-not $ApproveReadOnly)") < create

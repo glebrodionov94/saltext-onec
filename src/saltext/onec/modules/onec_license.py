@@ -26,6 +26,8 @@ def list_(
     With ``source=process`` (default), filter by ``process`` or ``server``.
     With ``source=session``, filter by ``session`` or ``infobase``. Supply at
     most one filter UUID. ``auth`` names a credential in Pillar ``onec:credentials``.
+    Repeated owners are preserved; a nil owner is invalid. If the parent UUID
+    is absent, scope relies on the RAC filter. Explicit conflicts fail.
     The result omits keys and serial numbers. An empty list does not mean that
     no licenses are installed.
 

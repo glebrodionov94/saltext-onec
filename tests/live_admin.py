@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from saltext.onec.modules import onec, onec_admin, onec_agent, onec_cluster, onec_server
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 LEGACY = "8.3.27.1559"
@@ -167,7 +168,13 @@ def lifecycle(version, scope, **target):
             write_policy="strict",
         )
         assert roster(writer) == first
-        refused(SettingsError, "READ_ONLY", onec_admin.ensure, **create, read_only=True)
+        refused(
+            InvocationError if scope == "cluster" else SettingsError,
+            "READ_ONLY",
+            onec_admin.ensure,
+            **create,
+            read_only=True,
+        )
         assert roster(writer) == first
 
     both = change(

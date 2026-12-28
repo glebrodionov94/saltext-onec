@@ -41,7 +41,9 @@ class Client:
         self.reply = reply
         self.writes = []
         self.reads = []
-        self.inventory = {}
+        self.inventory = {
+            "process": f"process : {PROCESS}\nserver : {WORKER}\nconnections : 0"
+        }
 
     def auth(self, ref, scope="cluster"):
         assert scope == "cluster" and ref == "operator"
@@ -108,7 +110,7 @@ def test_create_then_match_without_update():
 )
 def test_invalid_endpoint(host, port, span):
     client = Client()
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         servers.present(client, CLUSTER, host, port, span, auth="operator", test=False)
     assert not client.reads and not client.writes
 
@@ -126,9 +128,7 @@ def test_invalid_endpoint(host, port, span):
 )
 def test_bad_options(settings):
     client = Client()
-    with pytest.raises(
-        InvocationError if "connections-limit" in settings else SettingsError
-    ):
+    with pytest.raises(InvocationError):
         servers.present(client, CLUSTER, *AGENT, "operator", settings, False)
     assert not client.reads and not client.writes
 
@@ -191,7 +191,9 @@ def test_create_not_confirmed(after, reply, monkeypatch):
 def test_toggle_once_and_repeat(action, old, new):
     op = servers.enabled if action == "enable" else servers.disabled
     client = Client(BASE + row(enabled=old), BASE + row(enabled=new))
-    client.inventory["process"] = f"process : {PROCESS}\nconnections : 0\n"
+    client.inventory["process"] = (
+        f"process : {PROCESS}\nserver : {WORKER}\nconnections : 0\n"
+    )
     change = {"enabled": {"old": old, "new": new}}
     assert op(client, CLUSTER, WORKER, "operator") == change
     assert not client.writes
@@ -254,7 +256,7 @@ def test_disable_protected(before, uid):
 @pytest.mark.parametrize("confirm", [None, True, "worker.lab", MAIN, "", "  " + WORKER])
 def test_absent_requires_exact_uuid_even_in_plan(confirm):
     client = Client()
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         servers.absent(client, CLUSTER, WORKER, confirm, "operator")
     assert not client.reads and not client.writes
 
@@ -274,7 +276,7 @@ def test_invalid_target_or_test_mode(field, bad):
     client = Client()
     args = {"cluster": CLUSTER, "server": WORKER, "auth": "operator", "test": False}
     args[field] = bad
-    with pytest.raises(InvocationError if field == "test" else SettingsError):
+    with pytest.raises(InvocationError):
         servers.absent(client, **args, confirm=args["server"])
     assert not client.reads and not client.writes
 
@@ -431,7 +433,7 @@ def test_same_host_overlapping_agent_or_worker_ports(port, span):
 @pytest.mark.parametrize("host", ["123.45.0.999", "127.0.0.01", "127.1"])
 def test_ambiguous_ip_address(host):
     client = Client(BASE)
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         servers.present(
             client, CLUSTER, host, AGENT[1], AGENT[2], "operator", test=False
         )
@@ -501,7 +503,9 @@ def test_registration_waits_for_same_uuid_only(monkeypatch):
 )
 def test_guard_internal_calls_only(app, count, ok):
     client = Client(BASE + row())
-    client.inventory["process"] = f"process : {PROCESS}\nconnections : {count}"
+    client.inventory["process"] = (
+        f"process : {PROCESS}\nserver : {WORKER}\nconnections : {count}"
+    )
     client.inventory["connection"] = (
         f"connection : {OTHER}\nprocess : {PROCESS}\nsession-number : 0\nconn-id : 0\napplication : {app}\ninfobase : 00000000-0000-0000-0000-000000000000\nblocked-by-ls : 0"
     )

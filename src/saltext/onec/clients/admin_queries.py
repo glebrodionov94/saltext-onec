@@ -2,6 +2,7 @@
 
 from saltext.onec.utils.capabilities import commands
 from saltext.onec.utils.discovery import VERSION
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _text
 
@@ -10,7 +11,7 @@ from .common import _named
 
 
 def _lookup(client, name, cluster, auth):
-    _text(name)
+    admin._input_text(name)
     return _named(admin.admins(client, cluster=cluster, auth=auth), name)
 
 
@@ -33,7 +34,7 @@ _UNCONFIRMED = "ADMIN_UNCONFIRMED: could not verify administrator password acces
 def verify(client, auth, cluster=None):
     """Prove password access only after the same list rejects anonymous access."""
     try:
-        name, password = client.credentials(_text(auth))
+        name, password = client.credentials(admin._reference(auth))
         _text(name)
         if not isinstance(password, str) or not password:
             raise SettingsError("Empty password")
@@ -72,7 +73,7 @@ def verify(client, auth, cluster=None):
 def capabilities(client, scope):
     """Report local RAC options, not remote support or authorization."""
     if scope not in ("agent", "cluster"):
-        raise SettingsError("SCOPE_INVALID: expected agent or cluster")
+        raise InvocationError("SCOPE_INVALID: expected agent or cluster")
     version = client.run(["--version"]).strip()
     if not VERSION.fullmatch(version):
         raise CommandError("VERSION_INVALID: unexpected RAC version output")

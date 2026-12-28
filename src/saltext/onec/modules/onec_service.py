@@ -4,6 +4,7 @@ from saltext.onec.clients.inventory import inventory as _inventory
 from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.clients.runtime import Runtime as _Runtime
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import input_id as _input_id
 
 __virtualname__ = "onec_service"
 __func_alias__ = {"list_": "list"}
@@ -25,7 +26,9 @@ def list_(cluster, auth=None, profile=None, connection=None):
         salt-call --local onec_service.list cluster=11111111-1111-4111-8111-111111111111 auth=cluster_root
     """
     profile = _bind(__opts__, profile, connection)
-    return _Runtime(__opts__, __pillar__, cluster, auth, profile).inventory("service")
+    return _Runtime(__opts__, __pillar__, _input_id(cluster), auth, profile).inventory(
+        "service"
+    )
 
 
 def cluster_settings(cluster, auth=None, profile=None, connection=None):

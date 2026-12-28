@@ -120,11 +120,11 @@ class Resources(unittest.TestCase):
                     bootstrap=True,
                     test=False,
                 )
-            self.assertEqual(call.call_count, 1)
+            call.assert_not_called()
             with patch.object(
                 RacClient,
                 "run",
-                return_value="name : boss\nread-only : no\n\ndata-version : abc",
+                return_value="name : boss\nauth : pwd\nread-only : no\n\ndata-version : abc",
             ) as run:
                 self.assertTrue(
                     mod.ensure(
@@ -401,10 +401,15 @@ class Resources(unittest.TestCase):
             ),
             (service.cluster_settings, "service-setting-cluster", "setting", {}, None),
         ]:
+            fields = (
+                "service : 18\ninfobase-name : ERP\nactive : no"
+                if key == "setting"
+                else "name : Test"
+            )
             with patch.object(
                 RacClient,
                 "run",
-                return_value=f"{key} : {S}\nname : Test\nsecret : private",
+                return_value=f"{key} : {S}\n{fields}\nsecret : private",
             ) as run:
                 result = fn(C, **params)
                 self.assertEqual(result[0][key], S)

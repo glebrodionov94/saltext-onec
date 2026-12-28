@@ -6,6 +6,7 @@ import pytest
 
 from saltext.onec.clients import admin_queries as queries
 from saltext.onec.clients.rac import RacClient
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import (
     CommandError,
     SettingsError,
@@ -79,7 +80,7 @@ def test_lookup_never_masks_read_or_identity_errors(operation, reply):
 @pytest.mark.parametrize("operation", [queries.info, queries.exists])
 def test_lookup_validates_name_even_for_empty_inventory(operation):
     client = rac(VERSION)
-    with pytest.raises(SettingsError, match="Invalid RAC string"):
+    with pytest.raises(InvocationError, match="Invalid RAC string"):
         operation(client, "")
     client.run.assert_not_called()
 
@@ -87,7 +88,8 @@ def test_lookup_validates_name_even_for_empty_inventory(operation):
 @pytest.mark.parametrize("auth", [None, "", " ", {}, "missing", "ref:private"])
 def test_verify_requires_a_resolved_reference_before_io(auth):
     client = rac()
-    with pytest.raises(SettingsError, match="^CREDENTIAL_INVALID:"):
+    expected = SettingsError if auth == "missing" else InvocationError
+    with pytest.raises(expected, match="^CREDENTIAL_INVALID:"):
         queries.verify(client, auth)
     client.run.assert_not_called()
 
@@ -307,7 +309,7 @@ def test_capabilities_observe_registration_options_not_version_or_auth_prose():
 def test_invalid_scope_before_local_probe(scope):
     client = rac()
     client.local_help = Mock()
-    with pytest.raises(SettingsError, match="SCOPE_INVALID"):
+    with pytest.raises(InvocationError, match="SCOPE_INVALID"):
         queries.capabilities(client, scope)
     client.run.assert_not_called()
     client.local_help.assert_not_called()

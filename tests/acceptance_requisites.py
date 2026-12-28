@@ -217,6 +217,7 @@ def exercise(root):
                 "cluster": SOURCE,
                 "name": "Lab",
                 "data_version": "bb",
+                "settings": {"name": "Lab"},
             }
             assert events.read_text().splitlines() == [*calls, "info 0"]
         elif scenario == "fail-read":

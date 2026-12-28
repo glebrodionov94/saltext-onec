@@ -280,7 +280,9 @@ def test_modern_inventory_keeps_its_own_schema(plain):
 
 def test_legacy_type_is_not_a_write_option():
     client = client_for()
-    with pytest.raises(transport.SettingsError):
+    from saltext.onec.utils.errors import InvocationError
+
+    with pytest.raises(InvocationError):
         rules.rules_managed(
             client, C, S, [{"object-type": "001", "rule-type": "auto"}], test=False
         )

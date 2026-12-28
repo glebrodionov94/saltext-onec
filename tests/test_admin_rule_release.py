@@ -50,24 +50,25 @@ def test_registration_must_not_lose_existing_writer():
 
 
 @pytest.mark.parametrize("cluster", [None, C])
-def test_lost_bootstrap_reply_uses_new_identity_once(cluster):
-    client = rac(
-        V1, CommandError("lost"), BOSS + V2, CommandError("RAC_AUTH: denied"), BOSS + V2
-    )
+def test_lost_bootstrap_reply_does_not_use_new_identity(cluster):
+    client = rac(V1, CommandError("lost"), CommandError("RAC_AUTH: denied"), BOSS + V2)
 
     def ensure():
         return admin.admin_present(
             client, "boss", "boss", cluster=cluster, bootstrap=True, test=False
         )
 
-    result = ensure()
-    assert result["reconciled_after_error"] is True
-    assert client.auth.call_args_list[1].args[0] == "boss"
+    with pytest.raises(CommandError, match="ADMIN_UNCONFIRMED"):
+        ensure()
+    assert [c.args[0][2] for c in client.run.call_args_list] == ["list", "register"]
+    assert [c.args[0] for c in client.auth.call_args_list] == [None]
+
+    # A separate invocation can verify the existing administrator without registering again.
     assert ensure() == {}
+    assert [c.args[0] for c in client.auth.call_args_list] == [None, None, "boss"]
     assert [c.args[0][2] for c in client.run.call_args_list] == [
         "list",
         "register",
-        "list",
         "list",
         "list",
     ]
@@ -168,12 +169,12 @@ def test_insert_cannot_adopt_unrelated_id_even_if_spec_matches(reply):
 
 
 def test_version_conflict_after_insert_preserves_verified_prefix():
-    from saltext.onec.utils.transport import VersionConflict
+    from saltext.onec.utils.errors import PartialChangeError, VersionConflict
 
     client = rac(
         V1, f"rule : {X}", rule(X, "auto") + V2, VersionConflict("RAC_VERSION_CONFLICT")
     )
-    with pytest.raises(VersionConflict, match="RAC_VERSION_CONFLICT.*1 of 3"):
+    with pytest.raises(PartialChangeError, match="RAC_VERSION_CONFLICT.*1 of 3"):
         rules.rules_managed(client, C, S, [AUTO, NEVER, ALWAYS], test=False)
     assert [c.args[0][1] for c in client.run.call_args_list] == [
         "list",

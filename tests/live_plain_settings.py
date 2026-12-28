@@ -163,7 +163,8 @@ def verify(cluster, server):
                 if before[mode][key] != value
             }
             assert diff
-            after = {**before, mode: {**before[mode], **expected}}
+            typed = {**before[mode]["settings"], **settings}
+            after = {**before, mode: {**before[mode], **expected, "settings": typed}}
             for dry in (True, False):
                 result = update(**ref, settings=settings, test=dry)
                 assert result.get("unversioned") is True

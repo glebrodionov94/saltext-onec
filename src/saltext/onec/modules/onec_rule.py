@@ -2,12 +2,15 @@
 
 from saltext.onec.clients import rules as _rules
 from saltext.onec.clients.rac import RacClient as _Client
+from saltext.onec.utils.errors import InvocationError as _Input
 from saltext.onec.utils.normalization import options as _options
 from saltext.onec.utils.normalization import public as _public
 from saltext.onec.utils.parser import _blocks
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.transport import SettingsError as _Invalid
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import _test
+from saltext.onec.utils.validation import input_id as _input_id
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_rule"
@@ -38,25 +41,31 @@ def list_(cluster, server, auth=None, profile=None, connection=None):
     return _public(_rules.rules(_client(profile), cluster, server, auth))
 
 
-def _selectors(client, cluster, auth, rules, initial=None):
+def _selectors(client, cluster, server, auth, rules, allow_unversioned):
     """Normalize public selectors without assuming every RAC maps licensing to 0."""
-    result = [_options(row) for row in rules]
-    plain = initial is not None and initial[2] is None
+    _input_id(cluster)
+    _input_id(server)
+    original = [_options(row) for row in rules]
+    result = [dict(row) for row in original]
     verify = False
     for spec in result:
         if "object-type" in spec:
             if {"object-variant", "service"} & spec.keys():
-                raise _Invalid("RULE_SELECTOR: mixed selectors")
+                raise _Input("RULE_SELECTOR: mixed selectors")
             if spec["object-type"] == "LicenseService":
                 verify = True
-                if plain:
-                    continue
                 del spec["object-type"]
                 spec.update({"object-variant": "service", "service": "0"})
             elif spec["object-type"] != "":
-                raise _Invalid("RULE_SELECTOR: unsupported object_type")
+                raise _Input("RULE_SELECTOR: unsupported object_type")
         if type(spec.get("service")) is int and spec["service"] >= 0:
             spec["service"] = str(spec["service"])
+    _rules.validate_rules(result)
+    initial = _rules.start_edit(client, cluster, server, auth, allow_unversioned)
+    plain = initial is not None and initial[2] is None
+    if plain:
+        result = original
+        _rules.validate_rules(result, plain=True)
     if verify:
         uid = _id(cluster)
         raw = client.run(["service", "list", "--cluster=" + uid, *client.auth(auth)])
@@ -91,13 +100,10 @@ def _selectors(client, cluster, auth, rules, initial=None):
                 found += 1
         if found != 1:
             raise _Invalid("RULE_SERVICE: expected one verified licensing service")
-    return result
+    return result, initial
 
 
 def _single(
-    client,
-    cluster,
-    auth,
     rule_type,
     object_type,
     object_variant,
@@ -105,12 +111,9 @@ def _single(
     infobase_name,
     application_ext,
     priority,
-    initial,
 ):
     if object_type is None and object_variant is None:
-        raise _Invalid(
-            "RULE_SELECTOR: explicitly specify object_type or object_variant"
-        )
+        raise _Input("RULE_SELECTOR: explicitly specify object_type or object_variant")
     spec = {
         "rule_type": rule_type,
         "infobase_name": infobase_name,
@@ -124,7 +127,7 @@ def _single(
     ):
         if value is not None:
             spec[key] = value
-    return _selectors(client, cluster, auth, [spec], initial)[0]
+    return spec
 
 
 def info(cluster, server, rule, auth=None, profile=None, connection=None):
@@ -186,7 +189,9 @@ def reconcile(
     the edits. Activation is separate.
 
     Warning: ``prune=True`` permits irreversible deletion of unlisted rules.
-    Edits are not atomic. Re-read the list after an error before retrying.
+    Edits are not atomic. After partial failure, ``PartialChangeError`` carries
+    only verified ``rules.operations`` entries (action, UUID and position).
+    Re-read the list after an error before retrying.
 
     ``allow_unversioned=True`` opts into experimental 8.5.1.1423 or
     Linux 8.3.27.1559 edits
@@ -203,15 +208,18 @@ def reconcile(
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         if not isinstance(rules, list):
-            raise _Invalid("Expected a list of rules")
+            raise _Input("Expected a list of rules")
         client = _client(profile)
-        initial = _rules.start_edit(client, cluster, server, auth, allow_unversioned)
+        _test(prune)
+        specs, initial = _selectors(
+            client, cluster, server, auth, rules, allow_unversioned
+        )
         return _public(
             _rules.rules_managed(
                 client,
                 cluster,
                 server,
-                _selectors(client, cluster, auth, rules, initial),
+                specs,
                 prune,
                 auth,
                 test,
@@ -239,6 +247,7 @@ def apply(cluster, confirm, mode="partial", auth=None, profile=None, connection=
     """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__):
+        _input_id(cluster)
         return _rules.apply_rules(_client(profile), cluster, confirm, mode, auth)
 
 
@@ -285,11 +294,8 @@ def ensure(
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         client = _client(profile)
-        initial = _rules.start_edit(client, cluster, server, auth, allow_unversioned)
-        spec = _single(
-            client,
-            cluster,
-            auth,
+        _rules.validate_position(position)
+        raw = _single(
             rule_type,
             object_type,
             object_variant,
@@ -297,7 +303,9 @@ def ensure(
             infobase_name,
             application_ext,
             priority,
-            initial,
+        )
+        (spec,), initial = _selectors(
+            client, cluster, server, auth, [raw], allow_unversioned
         )
         return _public(
             _rules.ensure(
@@ -354,11 +362,7 @@ def remove(
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
         client = _client(profile)
-        initial = _rules.start_edit(client, cluster, server, auth, allow_unversioned)
-        spec = _single(
-            client,
-            cluster,
-            auth,
+        raw = _single(
             rule_type,
             object_type,
             object_variant,
@@ -366,7 +370,9 @@ def remove(
             infobase_name,
             application_ext,
             priority,
-            initial,
+        )
+        (spec,), initial = _selectors(
+            client, cluster, server, auth, [raw], allow_unversioned
         )
         return _public(
             _rules.remove(

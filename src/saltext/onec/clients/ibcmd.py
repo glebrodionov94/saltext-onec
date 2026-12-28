@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import UUID
 
 from saltext.onec.utils import transport
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.transport import CommandError, SettingsError
 
 _DB = "1Cv8.1CD"
@@ -40,9 +41,9 @@ def _reserved_windows_name(part):
     )
 
 
-def _path(value, *, new=False, dt=False):
+def _input_path(value, *, dt=False):
     if not isinstance(value, str) or not value.isprintable() or '"' in value:
-        raise SettingsError("IBCMD_PATH: expected local path")
+        raise InvocationError("IBCMD_PATH: expected local path")
     path = Path(value)
     if (
         not path.is_absolute()
@@ -57,9 +58,21 @@ def _path(value, *, new=False, dt=False):
         )
         or not path.name
         or ".." in path.parts
-        or (dt and path.suffix.lower() != ".dt")
+        or (dt and (path.suffix.lower() != ".dt" or not value.endswith(path.name)))
     ):
-        raise SettingsError("IBCMD_PATH: expected absolute database or DT path")
+        raise InvocationError("IBCMD_PATH: expected absolute database or DT path")
+    return path
+
+
+def _dump_paths(db_path, destination):
+    source = _input_path(db_path)
+    target = _input_path(destination, dt=True)
+    if source in target.parents or target == source:
+        raise InvocationError("IBCMD_PATH: dump outside source directory")
+
+
+def _path(value, *, new=False, dt=False):
+    path = _input_path(value, dt=dt)
     try:
         if not all(_plain_directory(p) for p in reversed(path.parents)) or (
             path.parent.resolve(strict=True) != path.parent
@@ -239,10 +252,9 @@ def _snapshot(source, root):
 
 
 def dump_file(conn, db_path, destination):
+    _dump_paths(db_path, destination)
     source = _path(db_path)
     target = _path(destination, new=True, dt=True)
-    if source in target.parents:
-        raise SettingsError("IBCMD_PATH: dump outside source directory")
     with _workspace(target) as root:
         initial = _snapshot(source, root)
         candidate = root / "export.dt"
@@ -253,6 +265,7 @@ def dump_file(conn, db_path, destination):
 
 
 def restore_file(conn, source, db_path):
+    _input_path(source, dt=True)
     target = _path(db_path, new=True)
     backup = _path(source, dt=True)
     with _workspace(target) as root:

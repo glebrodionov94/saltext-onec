@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.onec.clients import infobase, rules, session
+from saltext.onec.utils.errors import PartialChangeError
 from saltext.onec.utils.transport import CommandError, SettingsError, VersionConflict
 
 CLUSTER = "abcdef01-1234-4321-8123-123456789abc"
@@ -62,7 +63,9 @@ def test_insert_stderr_cannot_adopt_matching_replacement():
 )
 def test_rule_failure_after_verified_insert(failure, code):
     client = rac(EMPTY, f"rule : {UID}", FIRST, failure)
-    with pytest.raises(type(failure), match=code + ".*1 of 2 steps verified") as error:
+    with pytest.raises(
+        PartialChangeError, match=code + ".*1 of 2 steps verified"
+    ) as error:
         rules.rules_managed(
             client, CLUSTER, SERVER, [AUTO, {"rule-type": "never"}], test=False
         )

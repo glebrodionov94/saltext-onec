@@ -4,6 +4,7 @@ Only for a single administrative writer. Two matching reads are not CAS.
 Unversioned writes never support the read-only role.
 """
 
+from saltext.onec.utils.errors import diagnostic, is_refusal
 from saltext.onec.utils.parser import rows as parse
 from saltext.onec.utils.transport import CommandError, SettingsError
 from saltext.onec.utils.validation import _text
@@ -55,7 +56,9 @@ def change(client, scope, flags, before, name, *, register=None, first_auth=None
         reply = client.run(
             [scope, "admin", verb, *flags, "--name=" + name, *(register or [])]
         )
-    except (CommandError, SettingsError):
+    except (CommandError, SettingsError) as exc:
+        if is_refusal(exc):
+            raise type(exc)(diagnostic(exc)) from None
         reply = None
     # Do not offer future credentials to an open agent after an uncertain bootstrap.
     if first_auth is not None and (not isinstance(reply, str) or reply.strip()):

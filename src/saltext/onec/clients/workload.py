@@ -5,8 +5,21 @@ from collections import Counter
 from saltext.onec.utils.parser import canonical_id, reference_id, rows
 from saltext.onec.utils.transport import SettingsError
 
-from .clusters import _agent_call
 from .runtime import _check_activity, _integer
+
+
+def _agent_call(row):
+    # On a newly created empty 8.5 cluster the agent itself may briefly appear.
+    try:
+        canonical_id(row.get("process"))
+    except SettingsError:
+        return False
+    return (
+        row.get("application") == "AgentStandardCall"
+        and row.get("conn-id") == "0"
+        and row.get("session-number") == "0"
+        and row.get("infobase") == "00000000-0000-0000-0000-000000000000"
+    )
 
 
 def _list(client, flags, kind, server=None):
@@ -93,7 +106,13 @@ def _activity(client, flags, kind):
             item["infobase"] = reference_id(row["infobase"])
         if "application" in row or "app-id" in row:
             item["application"] = row.get("application", row.get("app-id"))
-        for field in ("conn-id", "session-id", "session-number", "blocked-by-ls"):
+        for field in (
+            "conn-id",
+            "session-id",
+            "session-number",
+            "blocked-by-ls",
+            "blocked-by-dbms",
+        ):
             if field in row:
                 item["session-number" if field == "session-id" else field] = _integer(
                     row[field]
@@ -102,6 +121,8 @@ def _activity(client, flags, kind):
             item["internal"] = (
                 _agent_call(row)
                 and row.get("blocked-by-ls") == "0"
+                and row.get("blocked-by-dbms", "0") == "0"
+                and row.get("user-name", "") == ""
                 and not item["session"]
             )
         result[key] = item

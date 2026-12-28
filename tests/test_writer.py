@@ -88,6 +88,9 @@ def test_every_write_path_shares_guard(monkeypatch, tmp_path):
     with writer(opts):
         for mod, fn, params in writers:
             monkeypatch.setattr(mod, "__opts__", opts)
+            if fn.__name__ in {"terminate", "disconnect"}:
+                params = dict.fromkeys(params, C)
+                params["confirm"] = C
             try:
                 fn(**params)
             except (

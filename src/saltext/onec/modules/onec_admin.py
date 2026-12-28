@@ -147,7 +147,8 @@ def ensure(
     with matching ``credential`` and ``os_user``. Omit ``read_only`` to
     leave an existing role unmanaged. Never use a shared password here.
     The first administrator requires ``bootstrap=True`` and a writable password
-    account. Only agent administrators can be read-only. Returns the added name
+    account. An uncertain first write stops without sending new login credentials.
+    Only agent administrators can be read-only. Returns the added name
     and scope or ``{}`` if compatible. ``test=True`` previews the change.
 
     ``write_policy=auto`` prefers versioned writes. Without list versions,
@@ -198,7 +199,8 @@ def remove(
     name and scope, or ``{}`` if absent.
 
     Warning: Removal is irreversible. ``test=True`` checks the request without
-    revoking access. The caller and last writer are protected.
+    revoking access. The caller and last writer are protected. Without an
+    explicit password method on the remaining writer, removal is refused.
 
     ``write_policy=auto`` prefers versioned writes. Without list versions,
     RAC and the agent must both match Linux 8.3.27.1559 or Windows 8.5.1.1423.

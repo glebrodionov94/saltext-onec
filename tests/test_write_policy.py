@@ -667,7 +667,7 @@ def test_managed_checks_selected_endpoint_before_diff(
 )
 def test_invalid_expected_server_endpoint(host, port):
     c = Lab("server")
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         settings.server_managed(
             c,
             C,

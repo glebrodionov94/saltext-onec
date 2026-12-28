@@ -1,5 +1,6 @@
 """Read-only health of a single profile, agent and cluster. Does not log in to an IB."""
 
+from saltext.onec.utils.discovery import VERSION as _VERSION
 from saltext.onec.utils.errors import SaltCommandError as _SaltCommandError
 from saltext.onec.utils.errors import SaltInputError as _SaltInputError
 from saltext.onec.utils.errors import diagnostic as _diagnostic
@@ -7,6 +8,7 @@ from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.transport import SettingsError as _SettingsError
 from saltext.onec.utils.transport import bind as _bind
 from saltext.onec.utils.validation import _test
+from saltext.onec.utils.validation import input_id as _input_id
 from saltext.onec.utils.writer import status as _status
 
 __virtualname__ = "onec_health"
@@ -14,6 +16,12 @@ __opts__ = {}
 
 __salt__ = {}
 __context__ = {}
+
+
+def _version(value):
+    if not isinstance(value, str) or not _VERSION.fullmatch(value):
+        raise _SettingsError("VERSION_INVALID: invalid tool version")
+    return value
 
 
 def _legacy_main(servers, uid, auth, profile):
@@ -69,7 +77,8 @@ def check(
     name cluster and agent credentials in Pillar. Set
     ``require_same_version=True`` to require identical RAC and agent versions.
     Return ``healthy``, the check stage and available diagnostics. Failure sets
-    the Salt return code to 1. This does not test licensing or infobase login.
+    the Salt return code to 1. Invalid selectors raise before probing. This
+    does not test licensing or infobase login.
 
     CLI Example:
 
@@ -77,14 +86,18 @@ def check(
 
         salt-call --local onec_health.check cluster=11111111-1111-4111-8111-111111111111 agent_auth=agent_root require_same_version=True auth=cluster_root
     """
+    if cluster is not None:
+        cluster = _input_id(cluster)
+    _test(require_same_version)
+    profile = _bind(__opts__, profile, connection)
     result = {"healthy": False, "stage": "local"}
     try:
-        profile = _bind(__opts__, profile, connection)
-        _test(require_same_version)
-        result["rac_version"] = __salt__["onec.version"](tool="rac", profile=profile)
+        result["rac_version"] = _version(
+            __salt__["onec.version"](tool="rac", profile=profile)
+        )
         result["stage"] = "agent"
-        result["agent_version"] = __salt__["onec_agent.version"](
-            auth=agent_auth, profile=profile
+        result["agent_version"] = _version(
+            __salt__["onec_agent.version"](auth=agent_auth, profile=profile)
         )
         result["versions_match"] = result["agent_version"] == result["rac_version"]
         if require_same_version and not result["versions_match"]:
@@ -94,12 +107,17 @@ def check(
         choices = [_id(r["cluster"]) for r in entries]
         if cluster is None and len(choices) != 1:
             raise _SettingsError("CLUSTER_MATCH: expected a single cluster")
-        uid = choices[0] if cluster is None else _id(cluster)
+        uid = choices[0] if cluster is None else cluster
         if choices.count(uid) != 1:
             raise _SettingsError("CLUSTER_MATCH: UUID not found or duplicated")
         result["cluster"] = uid
         result["stage"] = "servers"
         servers = __salt__["onec_server.list"](cluster=uid, auth=auth, profile=profile)
+        identities = {_id(row["server"]) for row in servers}
+        if len(identities) != len(servers) or any(
+            "cluster" in row and _id(row["cluster"]) != uid for row in servers
+        ):
+            raise _SettingsError("SERVER_INVENTORY: duplicate or out-of-scope server")
         result["servers"] = len(servers)
         active = [
             _id(r["server"])

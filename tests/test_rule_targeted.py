@@ -128,7 +128,7 @@ def test_versioned_wildcard_can_coexist_with_connection_and_service():
 def test_only_explicit_unmixed_empty_object_type_is_valid(extra):
     spec = {**WILDCARD, **extra}
     client = rac(row(X, spec) + V1)
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         rules.rules_managed(client, C, S, [spec], test=False)
     client.run.assert_not_called()
     with pytest.raises(SettingsError):
@@ -223,7 +223,10 @@ def test_move_only_target_uuid_across_duplicate_peers(src, dest):
 def test_position_integer_and_bounds(pos):
     for inventory in (V1, row(X) + V1):
         client = rac(inventory)
-        with pytest.raises(SettingsError, match="position"):
+        with pytest.raises(
+            SettingsError if type(pos) is int and pos == 1 else InvocationError,
+            match="position",
+        ):
             rules.ensure(client, C, S, SPEC, position=pos, test=False)
         assert client.run.call_args_list in ([], [call(LIST)])
 
@@ -280,7 +283,7 @@ def test_invalid_target_or_test_rejected_before_io(name):
         {"rule-type": "always", "rule": X},
         {"rule-type": "auto", "object-variant": "service"},
     ):
-        with pytest.raises(SettingsError):
+        with pytest.raises(InvocationError):
             op(client, C, S, spec, test=False)
     with pytest.raises(InvocationError):
         op(client, C, S, SPEC, test=0)

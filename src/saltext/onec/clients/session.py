@@ -1,36 +1,45 @@
 """Internal RAC session operations; client is bound by the caller."""
 
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import reference_id
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import SettingsError as _Invalid
-from saltext.onec.utils.validation import _text
+from saltext.onec.utils.validation import _text, input_id
 
 from .common import _cluster, _pick
-from .runtime import _check_activity, _integer, _remove_and_verify
+from .runtime import _check_activity, _integer, _remove_and_verify, confirmed_id
 
 _PUBLIC = "session session-id infobase app-id host user-name started-at last-active-at"
 
 
+def input_text(value, *, empty=False):
+    try:
+        return _text(value, empty=empty)
+    except _Invalid:
+        raise InvocationError("INPUT_INVALID: invalid session text") from None
+
+
 def _session_fields(data, cluster, infobase=None):
-    if any("cluster" in row and _id(row["cluster"]) != _id(cluster) for row in data):
+    if any("cluster" in row and _id(row["cluster"]) != cluster for row in data):
         raise _Invalid("SESSION_CONFLICT: response belongs to another cluster")
     for row in data:
         _check_activity(row)
-        if "session-id" in row:
-            _integer(row["session-id"])  # Validate without losing leading zeros.
         for key in ("infobase", "process", "connection"):
             if row.get(key):
                 row[key] = reference_id(row[key])
-        if infobase is not None and row.get("infobase") != _id(infobase):
+        if infobase is not None and row.get("infobase") != infobase:
             raise _Invalid("SESSION_CONFLICT: unexpected infobase")
     return _pick(data, _PUBLIC + " connection process")
 
 
 def _inventory(client, cluster, infobase, auth):
+    cluster = input_id(cluster)
+    if infobase is not None:
+        infobase = input_id(infobase)
     args = ["session", "list", _cluster(cluster), *client.auth(auth)]
     if infobase is not None:
-        args.append("--infobase=" + _id(infobase))
+        args.append("--infobase=" + infobase)
     data, _ = _rows(client.run(args), "session")
     return _session_fields(data, cluster, infobase)
 
@@ -41,7 +50,8 @@ def sessions(client, cluster, infobase=None, auth=None):
 
 
 def _detail(client, cluster, session, auth):
-    sid = _id(session)
+    cluster = input_id(cluster)
+    sid = input_id(session)
     data, _ = _rows(
         client.run(
             [
@@ -67,13 +77,13 @@ def terminate_session(
     client, cluster, session, confirm=None, auth=None, infobase=None, error_message=None
 ):
     """Terminate one session only when confirm repeats the exact UUID."""
-    sid = _id(session)
-    if confirm != sid:
-        raise _Invalid("Confirm session UUID")
+    sid = confirmed_id(session, confirm)
 
-    ib = _id(infobase) if infobase is not None else None
+    ib = input_id(infobase) if infobase is not None else None
     message = (
-        [] if error_message is None else ["--error-message=" + _text(error_message)]
+        []
+        if error_message is None
+        else ["--error-message=" + input_text(error_message)]
     )
 
     def lookup():

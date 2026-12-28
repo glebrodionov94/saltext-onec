@@ -6,8 +6,8 @@ from saltext.onec.clients.common import _cluster, _one, _pick
 from saltext.onec.clients.rac import RacClient as _Client
 from saltext.onec.utils.normalization import options as _options
 from saltext.onec.utils.normalization import public as _public
-from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import input_id as _id
 from saltext.onec.utils.validation import write_policy as _policy
 from saltext.onec.utils.writer import writer as _writer
 
@@ -45,6 +45,8 @@ def info(cluster, server, auth=None, profile=None, connection=None):
     endpoint, role, status, limits and ``data_version``. Use this version for
     guarded updates, not a version from the server list.
 
+    Reuse nonempty typed ``settings`` for update, not the flat inventory.
+
     CLI Example:
 
     .. code-block:: bash
@@ -60,19 +62,20 @@ def info(cluster, server, auth=None, profile=None, connection=None):
             "info",
             _cluster(cluster),
             "--server=" + _id(server),
-            *client.auth(auth),
+            *client.auth(_lifecycle._ref(auth)),
         ],
         "server",
         server,
         allow_plain=True,
     )
-    return _public(
-        _pick(
-            [row],
-            "server agent-host agent-port cluster-port name port-range using dedicate-managers status enabled data-version "
-            + " ".join(sorted(_settings._COUNTS["server"])),
-        )[0]
-    )
+    _settings._scope(row, cluster)
+    detail = _pick(
+        [row],
+        "server agent-host agent-port cluster-port name port-range using dedicate-managers status enabled data-version "
+        + " ".join(sorted(_settings._COUNTS["server"])),
+    )[0]
+    detail["settings"] = _settings._projection("server", row)
+    return _public(detail)
 
 
 def update(
@@ -157,7 +160,8 @@ def ensure(
     rejected rather than overwritten.
 
     Returns the registration change or ``{}`` for a match. ``test=True`` plans
-    only; the worker UUID is available after registration.
+    only; the worker UUID is available after registration. A verified but
+    unavailable registration raises a partial error with its registered endpoint.
 
     CLI Example:
 

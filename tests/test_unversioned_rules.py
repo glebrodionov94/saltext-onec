@@ -297,6 +297,29 @@ def test_legacy_current_never_interprets_missing_as_same_after_drift(fake):
 )
 def test_unversioned_does_not_translate_other_selectors(fake, bad):
     fake.run.side_effect = [OLD, BUILD, BUILD, ""]
-    with pytest.raises(SettingsError):
+    with pytest.raises(InvocationError):
         api.reconcile(**OPT, rules=[dict(bad, rule_type="never")])
     assert not writes(fake)
+
+
+def test_preflight_denial_preserves_prefix_and_code(fake):
+    from saltext.onec.utils.errors import PartialChangeError
+
+    peer = row(D, action="auto")
+    fake.run.side_effect = [
+        OLD,
+        BUILD,
+        BUILD,
+        peer,
+        peer,
+        "rule : " + A,
+        ONE + peer,
+        SettingsError("RAC_ACCESS_DENIED: CANARY"),
+    ]
+    with pytest.raises(PartialChangeError, match="RAC_ACCESS_DENIED.*1 of 2") as exc:
+        api.reconcile(**OPT, rules=[RULE], prune=True)
+    assert exc.value.changes == {
+        "rules": {"operations": [{"action": "insert", "position": 0, "rule": A}]}
+    }
+    assert "CANARY" not in str(exc.value)
+    assert [a[1] for a in writes(fake)] == ["insert"]

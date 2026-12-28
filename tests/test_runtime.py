@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.onec.clients import rac
+from saltext.onec.utils.errors import SaltInputError
 from saltext.onec.utils.transport import SettingsError
 
 C = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -145,7 +146,7 @@ def test_invalid_types_and_aliases_do_not_leak(api, field):
 @pytest.mark.parametrize("invalid", [None, "", "*", ZERO, "--cluster-pwd=secret", [C]])
 def test_bad_cluster_rejected(api, invalid):
     mod, run = api("process")
-    with pytest.raises(SettingsError):
+    with pytest.raises(SaltInputError):
         mod.list_(invalid, **AUTH)
     run.assert_not_called()
 
@@ -288,7 +289,7 @@ def test_licenses_only_safe_fields_and_exact_mode(api, source, filter_name):
 )
 def test_license_scope_cannot_widen(api, kwargs):
     mod, run = api("license")
-    with pytest.raises(SettingsError):
+    with pytest.raises(SaltInputError):
         mod.list_(C, **kwargs, **AUTH)
     run.assert_not_called()
 
@@ -312,7 +313,7 @@ USER = f"connection: {X}\nprocess: {P}\ninfobase: {IB}\napplication: 1CV8C\nsess
 )
 def test_disconnect_requires_confirmed_unique_target(api, changes):
     mod, run = api("connection")
-    with pytest.raises(SettingsError):
+    with pytest.raises(SaltInputError):
         mod.disconnect(**(TARGET | changes))
     run.assert_not_called()
 

@@ -21,6 +21,8 @@ def _client(profile):
 def _public_changes(changes):
     """Never include free-form descriptions in preview, changes or Salt logs."""
     result = _public(changes)
+    if isinstance(changes, _ib._RegistrationDiff):
+        result["target"] = dict(changes.target)
     if "descr" in result:
         result["descr"] = {"changed": True}
     return result
@@ -48,7 +50,9 @@ def info(cluster, infobase=None, name=None, auth=None, profile=None, connection=
     Within ``cluster``, supply ``infobase`` (UUID), ``name`` or both. If both
     are given they must match. ``auth`` names a cluster credential in Pillar.
     Returns database identity, registration settings and ``data_version``, not
-    the password.
+    the password or description. ``settings`` contains only recognized boolean
+    update arguments. Unversioned reads exclude ``license_distribution``
+    from this projection. Flat fields retain the native values.
 
     CLI Example:
 
@@ -57,6 +61,8 @@ def info(cluster, infobase=None, name=None, auth=None, profile=None, connection=
         salt-call --local onec_infobase.info cluster="$C" name=ERP auth=cluster_reader
     """
     profile = _bind(__opts__, profile, connection)
+    if name is not None or infobase is None:
+        _ib._text(name)
     client = _client(profile)
     if infobase is None:
         found = _ib.lookup(client, cluster, name, auth)
@@ -115,6 +121,8 @@ def ensure(
     default DBMS is PostgreSQL. Existing registrations cannot be repointed.
 
     Returns creation details, property changes or ``{}`` if unchanged.
+    ``target`` identifies the proposed binding on creation and the resolved
+    registration on update. An error may include a verified partial change.
     Description changes are indicated without returning either value.
     ``test=True`` only plans. Database creation requires
     ``create_database=True``. After an uncertain result, check both RAC and the
@@ -168,7 +176,9 @@ def update(
     ``descr``. ``auth`` names a cluster credential in Pillar. Optionally pin the
     ``infobase`` UUID and ``expected_data_version`` from ``onec_infobase.info``.
 
-    Returns a diff or ``{}`` if unchanged. The ``descr`` diff contains
+    Returns a diff with the resolved ``target`` or ``{}`` if unchanged.
+    Unpack a nonempty ``info.settings`` as individual keyword arguments.
+    The ``descr`` diff contains
     only a ``changed`` flag, never either description. Preview with
     ``test=True`` before restricting sessions or jobs.
 
@@ -205,7 +215,7 @@ def unregister(
 
     Pass the ``cluster`` UUID, exact ``name`` and matching ``infobase`` UUID.
     ``auth`` names a cluster administrator in Pillar. Returns the UUID under
-    ``unregistered`` or ``{}`` if absent.
+    ``unregistered`` and the resolved ``target`` or ``{}`` if absent.
 
     Warning: Removing the registration is irreversible. Prevent new connections
     during maintenance. ``test=True`` checks activity without writing. No
@@ -219,6 +229,13 @@ def unregister(
     """
     profile = _bind(__opts__, profile, connection)
     with _writer(__opts__, test):
-        return _public(
-            _ib.infobase_absent(_client(profile), name, cluster, infobase, auth, test)
+        changes = _ib.infobase_absent(
+            _client(profile), name, cluster, infobase, auth, test
         )
+        if changes:
+            changes["target"] = {
+                "cluster": cluster.lower(),
+                "name": name,
+                "infobase": changes["unregistered"],
+            }
+        return _public(changes)

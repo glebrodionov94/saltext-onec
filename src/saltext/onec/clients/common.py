@@ -2,7 +2,8 @@
 
 import re
 
-from saltext.onec.utils.errors import is_refusal
+from saltext.onec.utils.errors import WRITE_ERRORS, PartialChangeError, is_refusal
+from saltext.onec.utils.normalization import public
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import CommandError as _Failed
@@ -80,8 +81,9 @@ def _options(values):
     return ["--" + k + "=" + v for k, v in values.items()]
 
 
-def _verified_change(client, args, read, desired):
+def _verified_change(client, args, read, desired, *, before=None):
     # Never replay a possibly committed write.
+    recovery = {}
     try:
         client.run(args)
     except VersionConflict as conflict:
@@ -94,8 +96,35 @@ def _verified_change(client, args, read, desired):
     except _Failed as exc:
         if is_refusal(exc):
             raise
-    if _diff(read(), desired):
-        raise _Failed("Update not confirmed")
+        code = str(exc).partition(":")[0]
+        recovery = {
+            "reconciled_after_error": True,
+            "write_error": code if code in WRITE_ERRORS else "RAC_FAILED",
+        }
+    try:
+        actual = read()
+        missing = _diff(actual, desired)
+    except VersionFlagUnsupported:
+        raise VersionFlagUnsupported(
+            "RAC_UNCONFIRMED: versioned readback unavailable"
+        ) from None
+    except (_Failed, _Invalid) as exc:
+        if str(exc).partition(":")[0] in {"RAC_IDENTITY_CONFLICT", "AGENT_CONFLICT"}:
+            raise _Invalid(
+                "RAC_UNCONFIRMED: RAC_IDENTITY_CONFLICT during verification"
+            ) from None
+        raise _Failed("RAC_UNCONFIRMED: unable to verify update") from None
+    if missing:
+        if before is not None and not recovery:
+            confirmed = {
+                k: v for k, v in _diff(before, desired).items() if k not in missing
+            }
+            if confirmed:
+                raise PartialChangeError(
+                    "RAC_UNCONFIRMED: Update not confirmed", public(confirmed)
+                )
+        raise _Failed("RAC_UNCONFIRMED: Update not confirmed")
+    return recovery
 
 
 def _version_guard(row, expected, changes):

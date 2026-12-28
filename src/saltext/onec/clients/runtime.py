@@ -2,12 +2,21 @@
 
 import math
 import re
+from functools import cached_property
 
 from saltext.onec.clients.rac import RacClient
+from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.parser import _blocks, reference_id, rows
 from saltext.onec.utils.parser import canonical_id as _target
 from saltext.onec.utils.transport import CommandError, SettingsError
-from saltext.onec.utils.validation import _text
+from saltext.onec.utils.validation import _text, input_id
+
+
+def confirmed_id(value, confirm):
+    uid = input_id(value)
+    if input_id(confirm) != uid:
+        raise InvocationError("CONFIRM_REQUIRED: repeat the target UUID")
+    return uid
 
 
 def _boolean(value):
@@ -121,11 +130,11 @@ def _check_activity(record):
         and record["app-id"] != record["application"]
     ):
         raise SettingsError("RAC_PARSE: contradictory application")
-    if (
-        "session-id" in record
-        and "session-number" in record
-        and _integer(record["session-id"]) != _integer(record["session-number"])
-    ):
+    # Compare numbers without rewriting the session's textual ID.
+    numbers = {
+        _integer(record[k]) for k in ("session-id", "session-number") if k in record
+    }
+    if len(numbers) > 1:
         raise SettingsError("RAC_PARSE: contradictory session number")
 
 
@@ -206,9 +215,14 @@ def _remove_and_verify(client, args, lookup):
 
 class Runtime:
     def __init__(self, opts, pillar, cluster, auth, profile):
+        self.cluster = input_id(cluster)
         self.client = RacClient(opts, pillar, profile)
-        self.cluster = _target(cluster)
-        self.flags = ["--cluster=" + self.cluster, *self.client.auth(auth)]
+        self._auth = auth
+
+    @cached_property
+    def flags(self):
+        # Resolve credentials once, only after validating selectors.
+        return ["--cluster=" + self.cluster, *self.client.auth(self._auth)]
 
     def inventory(self, mode, **filters):
         if (
@@ -216,8 +230,8 @@ class Runtime:
             or mode not in _FILTERS
             or filters.keys() - _FILTERS[mode]
         ):
-            raise SettingsError("Invalid runtime inventory or filter")
-        selected = {k: _target(v) for k, v in filters.items() if v is not None}
+            raise InvocationError("Invalid runtime inventory or filter")
+        selected = {k: input_id(v) for k, v in filters.items() if v is not None}
         args = [mode, "list", *self.flags, *(f"--{k}={v}" for k, v in selected.items())]
         text = self.client.run(args)
         if mode == "service":
@@ -236,14 +250,20 @@ class Runtime:
             result = [_project(mode, row, self.cluster) for row in records]
         for item in result:
             for key, value in selected.items():
-                if (mode == "connection" or key in item) and item.get(key) != value:
+                # Only these RAC-scoped parent fields may be absent.
+                if key not in item and (mode, key) in {
+                    ("process", "server"),
+                    ("lock", "infobase"),
+                }:
+                    continue
+                if item.get(key) != value:
                     raise SettingsError("RAC_PARSE: filter mismatch")
         return result
 
     def info(self, mode, uid):
         if mode not in ("connection", "process", "manager"):
-            raise SettingsError("Invalid runtime detail mode")
-        uid = _target(uid)
+            raise InvocationError("Invalid runtime detail mode")
+        uid = input_id(uid)
         args = [mode, "info", *self.flags, f"--{mode}={uid}"]
         records, _ = rows(self.client.run(args), mode)
         if len(records) != 1 or records[0][mode] != uid:
@@ -256,30 +276,37 @@ class Runtime:
         elif source == "session" and process is None and server is None:
             owner, scope, parent = session, "infobase", infobase
         else:
-            raise SettingsError("Invalid license source or filter")
+            raise InvocationError("Invalid license source or filter")
         if owner is not None and parent is not None:
-            raise SettingsError("Use either one owner or a list filter")
-        args = [source, "list" if owner is None else "info", *self.flags]
+            raise InvocationError("Use either one owner or a list filter")
+        scope_flags = []
         if owner is not None:
-            owner = _target(owner)
-            args.append(f"--{source}={owner}")
+            owner = input_id(owner)
+            scope_flags.append(f"--{source}={owner}")
         if parent is not None:
-            parent = _target(parent)
-            args.append(f"--{scope}={parent}")
-        text = self.client.run([*args, "--licenses"])
+            parent = input_id(parent)
+            scope_flags.append(f"--{scope}={parent}")
+        args = [
+            source,
+            "list" if owner is None else "info",
+            *self.flags,
+            *scope_flags,
+            "--licenses",
+        ]
+        text = self.client.run(args)
         result = list(_multiple(text, "license", {source}, self.cluster))
-        if parent is not None and any(
-            row.get(scope, parent) != parent for row in result
-        ):
-            raise SettingsError("RAC_PARSE: license scope mismatch")
-        if owner is not None and any(row[source] != owner for row in result):
-            raise SettingsError("RAC_PARSE: license owner mismatch")
+        # Only the selected owner is an identity; other UUIDs are references.
+        for row in result:
+            actual = _target(row[source])
+            if owner is not None and actual != owner:
+                raise SettingsError("RAC_PARSE: license owner mismatch")
+            if parent is not None and scope in row and row[scope] != parent:
+                raise SettingsError("RAC_PARSE: license scope mismatch")
         return result
 
     def disconnect(self, process, connection, infobase, confirm):
-        pid, cid, ib = _target(process), _target(connection), _target(infobase)
-        if confirm != cid:
-            raise SettingsError("Confirm connection UUID")
+        pid, ib = input_id(process), input_id(infobase)
+        cid = confirmed_id(connection, confirm)
 
         def find():
             # Unfiltered: a mismatching process or IB must not imply absence.

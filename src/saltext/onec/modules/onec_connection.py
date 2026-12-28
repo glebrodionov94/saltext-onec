@@ -1,7 +1,9 @@
 """Inventory of 1C connections."""
 
 from saltext.onec.clients.runtime import Runtime as _Runtime
+from saltext.onec.clients.runtime import confirmed_id as _confirmed_id
 from saltext.onec.utils.transport import bind as _bind
+from saltext.onec.utils.validation import input_id as _input_id
 from saltext.onec.utils.writer import writer as _writer
 
 __virtualname__ = "onec_connection"
@@ -68,7 +70,7 @@ def disconnect(
 
     There is no test mode: this disconnects the client immediately. Check
     ``list`` and ``info`` for the ``process``, ``infobase`` and ``connection``
-    UUIDs. Repeat the lowercase connection UUID in ``confirm``. Use ``profile``
+    UUIDs. Repeat the connection UUID in ``confirm``. Use ``profile``
     or ``rac_connection`` for RAC settings and a Pillar ``onec:credentials``
     name for ``auth``.
 
@@ -82,7 +84,13 @@ def disconnect(
         salt-call --local onec_connection.disconnect cluster="$CLUSTER" process="$PROCESS" connection="$CONNECTION" infobase="$IB" confirm="$CONFIRM_CONNECTION" profile=lab auth=cluster_admin
     """
     profile = _bind(__opts__, profile, rac_connection)
+    cluster, process, infobase = (
+        _input_id(cluster),
+        _input_id(process),
+        _input_id(infobase),
+    )
+    connection = _confirmed_id(connection, confirm)
     with _writer(__opts__):
         return _Runtime(__opts__, __pillar__, cluster, auth, profile).disconnect(
-            process, connection, infobase, confirm
+            process, connection, infobase, connection
         )

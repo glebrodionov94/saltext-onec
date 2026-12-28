@@ -6,7 +6,7 @@ from saltext.onec.utils.errors import InvocationError
 from saltext.onec.utils.parser import canonical_id as _id
 from saltext.onec.utils.parser import rows as _rows
 from saltext.onec.utils.transport import SettingsError as _Invalid
-from saltext.onec.utils.validation import _text, input_id
+from saltext.onec.utils.validation import input_id
 from saltext.onec.utils.validation import write_policy as _policy
 
 from . import updates
@@ -20,14 +20,22 @@ from .common import (
     _version,
     _version_guard,
 )
+from .servers import _check_range_update, _expected, _input_text, _range, _ref
+
+
+def _scope(row, cluster):
+    if "cluster" in row and _id(row["cluster"]) != _id(cluster):
+        raise _Invalid("RAC_IDENTITY_CONFLICT: unexpected cluster")
 
 
 def servers(client, cluster, auth=None):
     """List registered working servers."""
     rows, _ = _rows(
-        client.run(["server", "list", _cluster(cluster), *client.auth(auth)]),
+        client.run(["server", "list", _cluster(cluster), *client.auth(_ref(auth))]),
         "server",
     )
+    for row in rows:
+        _scope(row, cluster)
     return _pick(
         rows,
         "server name agent-host agent-port cluster-port port-range using status enabled infobases-limit memory-limit connections-limit dedicate-managers",
@@ -65,13 +73,6 @@ _ENUMS = {
 }
 
 
-def _input_text(value):
-    try:
-        return _text(value)
-    except _Invalid:
-        raise InvocationError("INPUT_INVALID: invalid setting text") from None
-
-
 def _settings(mode, settings):
     if not isinstance(settings, dict) or not settings:
         raise InvocationError("Missing or invalid settings")
@@ -88,18 +89,41 @@ def _settings(mode, settings):
             if value not in _ENUMS[mode][key]:
                 raise InvocationError("Unsupported setting value")
         elif mode == "server" and key == "port-range":
-            if not re.fullmatch("[0-9]{1,5}:[0-9]{1,5}", _input_text(value)):
-                raise InvocationError("Expected min:max")
-            lo, hi = map(int, value.split(":"))
-            if not 1 <= lo <= hi <= 65535:
-                raise InvocationError("Invalid port range")
-            value = f"{lo}:{hi}"
+            try:
+                _range(value)
+            except _Invalid:
+                raise InvocationError("INPUT_INVALID: invalid port range") from None
         elif mode == "cluster" and key == "name":
             _input_text(value)
         else:
             raise InvocationError("Unsupported property")
         values[key] = str(value)
     return values
+
+
+def _number(value):
+    if not re.fullmatch(r"0|[1-9][0-9]*", value):
+        raise _Invalid("RAC_PARSE: invalid numeric setting")
+    try:
+        return int(value)
+    except ValueError:
+        raise _Invalid("RAC_PARSE: oversized numeric setting") from None
+
+
+def _projection(mode, row):
+    keys = (_COUNTS[mode] | _ENUMS[mode].keys()) - {"lifetime-limit", "using"}
+    keys.add("name" if mode == "cluster" else "port-range")
+    spec = {
+        key: _number(value) if key in _COUNTS[mode] else value
+        for key, value in row.items()
+        if key in keys
+    }
+    try:
+        if spec:
+            _settings(mode, spec)
+    except InvocationError:
+        raise _Invalid("RAC_PARSE: invalid setting") from None
+    return spec
 
 
 def _manage(
@@ -116,8 +140,24 @@ def _manage(
     expected_endpoint=None,
 ):
     _policy(write_policy, test)
+    if expected_data_version is not None and (
+        not isinstance(expected_data_version, str)
+        or not re.fullmatch(r"[a-fA-F0-9]{1,256}", expected_data_version)
+    ):
+        raise InvocationError(
+            "VERSION_INVALID: expected a hexadecimal data_version string"
+        )
     preview = test
     desired = _settings(mode, settings)
+    # Resolve credential references only after static validation. Cluster
+    # changes use agent credentials on writes only; server reads need auth too.
+    if mode == "cluster":
+        write_auth = client.auth(_ref(write_auth), "agent")
+    else:
+        credentials = client.auth(_ref(write_auth))
+        inventory_flags = [flags[0], *credentials]
+        flags = [*flags, *credentials]
+        write_auth = []
 
     def read(*, allow_plain=False):
         detail = _one(
@@ -127,8 +167,9 @@ def _manage(
             uid,
             allow_plain=allow_plain,
         )
-        if "cluster" in detail and _id(detail["cluster"]) != _id(cluster):
-            raise _Invalid("RAC_IDENTITY_CONFLICT: unexpected cluster")
+        _scope(detail, cluster)
+        # Never publish an unvalidated provider value as the old half of a diff.
+        _projection(mode, {key: detail[key] for key in desired.keys() & detail.keys()})
         if expected_endpoint is not None:
             host, port = detail.get("agent-host"), detail.get("agent-port")
             if (
@@ -153,6 +194,10 @@ def _manage(
         )
     if mode == "server" and "using" in changes:
         raise _Invalid("ROLE_CHANGE: server promotion or demotion is not supported")
+    if mode == "server" and "port-range" in changes:
+        expected_endpoint = _check_range_update(
+            client, inventory_flags, row, desired["port-range"]
+        )
     if changes and row["data-version"] is None and write_policy == "auto":
         return updates.plain_update(
             client, mode, cluster, flags, write_auth, row, changes, preview
@@ -161,11 +206,14 @@ def _manage(
         return {**changes, "plan_only": True}
     if not preview and changes:
         args = [mode, "update", *flags, *write_auth, _version(row.get("data-version"))]
-        _verified_change(
-            client,
-            args + _options({k: desired[k] for k in changes}),
-            read,
-            desired,
+        changes.update(
+            _verified_change(
+                client,
+                args + _options({k: desired[k] for k in changes}),
+                read,
+                desired,
+                before=row,
+            )
         )
     return changes
 
@@ -183,23 +231,14 @@ def server_managed(
     expected_agent_port=None,
 ):
     """Change only named settings on an existing server using cluster credentials."""
-    expected_endpoint = None
-    if expected_agent_host is not None or expected_agent_port is not None:
-        if (
-            type(expected_agent_port) is not int
-            or not 1 <= expected_agent_port <= 65535
-        ):
-            raise _Invalid(
-                "Expected agent host and integer agent port (1-65535) together"
-            )
-        expected_endpoint = (_text(expected_agent_host).casefold(), expected_agent_port)
+    expected_endpoint = _expected(expected_agent_host, expected_agent_port)
     return _manage(
         client,
         "server",
         cluster,
         server,
-        [_cluster(cluster), "--server=" + input_id(server), *client.auth(auth)],
-        [],
+        [_cluster(cluster), "--server=" + input_id(server)],
+        auth,
         settings,
         test,
         expected_data_version,
@@ -224,7 +263,7 @@ def cluster_managed(
         cluster,
         cluster,
         [_cluster(cluster)],
-        client.auth(agent_auth, "agent"),
+        agent_auth,
         settings,
         test,
         expected_data_version,

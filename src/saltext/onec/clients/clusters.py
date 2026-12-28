@@ -1,13 +1,16 @@
 """Conservative cluster membership changes. Never infer a destructive target."""
 
-from saltext.onec.utils.errors import is_refusal
-from saltext.onec.utils.parser import canonical_id, created_id, rows
+from saltext.onec.utils.errors import InvocationError, is_refusal
+from saltext.onec.utils.parser import created_id, rows
 from saltext.onec.utils.transport import CommandError, SettingsError
-from saltext.onec.utils.validation import _test, _text
+from saltext.onec.utils.validation import _test, input_id
 
 from .common import _cluster, _named, _remove_once
 from .infobase import infobases
+from .servers import _input_text, _ref
 from .settings import servers
+from .workload import _agent_call as _agent_call
+from .workload import snapshot
 
 
 def _inventory(client):
@@ -40,10 +43,11 @@ def _match(client, name, host, port):
 
 def ensure(client, name, host, port, agent_auth=None, test=True):
     _test(test)
-    _text(name)
-    _text(host)
+    _input_text(name)
+    _input_text(host)
+    _ref(agent_auth)
     if type(port) is not int or not 1 <= port <= 65535:
-        raise SettingsError("CLUSTER_PORT: expected integer 1..65535")
+        raise InvocationError("CLUSTER_PORT: expected integer 1..65535")
     if _match(client, name, host, port):
         return {}
     args = [
@@ -74,25 +78,12 @@ def ensure(client, name, host, port, agent_auth=None, test=True):
     return dict(change, cluster=actual["cluster"])
 
 
-def _agent_call(row):
-    # On a newly created empty 8.5 cluster the agent itself may briefly appear.
-    try:
-        canonical_id(row.get("process"))
-    except SettingsError:
-        return False
-    return (
-        row.get("application") == "AgentStandardCall"
-        and row.get("conn-id") == "0"
-        and row.get("session-number") == "0"
-        and row.get("infobase") == "00000000-0000-0000-0000-000000000000"
-    )
-
-
 def remove(client, name, cluster, confirm, auth=None, test=True):
     _test(test)
-    _text(name)
-    if canonical_id(cluster) != confirm:
-        raise SettingsError("CONFIRM_REQUIRED: repeat canonical cluster UUID")
+    _input_text(name)
+    _ref(auth)
+    if input_id(cluster) != confirm:
+        raise InvocationError("CONFIRM_REQUIRED: repeat canonical cluster UUID")
     data = _inventory(client)
     found = _named(data, name)
     if not found and not any(r["cluster"] == confirm for r in data):
@@ -105,10 +96,12 @@ def remove(client, name, cluster, confirm, auth=None, test=True):
     workers = servers(client, cluster, auth)
     if len(workers) != 1 or workers[0].get("using") != "main":
         raise SettingsError("CLUSTER_PROTECTED: distributed or incomplete inventory")
-    for kind in ("session", "connection"):
-        entries = rows(client.run([kind, "list", *flags]), kind)[0]
-        if any(kind != "connection" or not _agent_call(row) for row in entries):
-            raise SettingsError("CLUSTER_BUSY: active sessions or connections")
+    uid = workers[0]["server"]
+    report = snapshot(client, flags, uid, {uid: workers[0]}, cluster_wide=True)
+    if report["unknown"] or report["idle"] is not True:
+        raise SettingsError("CLUSTER_BUSY: active or unknown workload")
+    if servers(client, cluster, auth) != workers:
+        raise SettingsError("CLUSTER_CONFLICT: server inventory changed")
     if _inventory(client) != data:
         raise SettingsError("CLUSTER_CONFLICT: inventory changed")
     result = {"removed": confirm}

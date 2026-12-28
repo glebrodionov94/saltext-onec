@@ -75,7 +75,7 @@ def test_no_unverified_license_alias(client, reply):
     ],
 )
 def test_conflicting_selectors_before_io(client, extras):
-    with pytest.raises(InvocationError if "object-type" in extras else SettingsError):
+    with pytest.raises(InvocationError):
         api.reconcile(
             C, S, [{"object_type": "LicenseService", "rule_type": "always", **extras}]
         )

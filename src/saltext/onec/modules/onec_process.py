@@ -14,7 +14,8 @@ def list_(cluster, server=None, auth=None, profile=None, connection=None):
     Return a list of working process dictionaries for the ``cluster`` UUID.
 
     Optionally filter by the working ``server`` UUID. RAC may omit the server
-    UUID from the results even when filtering. Set ``auth`` to a credential
+    UUID from the results even when filtering. A conflicting UUID fails;
+    a missing one is not inferred. Set ``auth`` to a credential
     name in Pillar ``onec:credentials``.
 
     CLI Example:

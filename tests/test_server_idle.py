@@ -19,6 +19,7 @@ ALL = MAIN + MAIN.replace(M, S).replace("main", "normal").replace("master", "sec
 P = "abcdef01-1234-4321-8123-123456789ac0"
 Q = "abcdef01-1234-4321-8123-123456789ac1"
 X = "abcdef01-1234-4321-8123-123456789ac2"
+IDLE_PROCESS = f"process : {P}\nserver : {S}\nconnections : 0\nsessions : 0"
 CONN = f"connection : {X}\nprocess : {Q}\napplication : 1CV8\nsession-number : 7"
 SESSION = (
     f"session : {T}\nprocess : {Q}\nconnection : {X}\napp-id : 1CV8\nsession-id : 7"
@@ -156,7 +157,7 @@ def test_busy_and_timeout_no_write(fake, fn, dry):
     ],
 )
 def test_invalid_wait_before_io(fake, args):
-    with pytest.raises(InvocationError if "wait_idle" in args else SettingsError):
+    with pytest.raises(InvocationError):
         api.remove(C, S, S, test=False, **args)
     fake.cli.assert_not_called()
 
@@ -250,11 +251,14 @@ def test_unknown_blocks_without_wait(fake, monkeypatch):
 def test_refusal_not_credited_as_our_removal(fake, code):
     fake.cli.side_effect = [
         ALL,
+        IDLE_PROCESS,
+        IDLE_PROCESS,
         "",
         "",
         "",
         "",
-        "",
+        IDLE_PROCESS,
+        IDLE_PROCESS,
         ALL,
         CommandError(code + ": rejected"),
         MAIN,
@@ -267,11 +271,14 @@ def test_refusal_not_credited_as_our_removal(fake, code):
 def test_ambiguous_worker_removal_still_reconciles_once(fake):
     fake.cli.side_effect = [
         ALL,
+        IDLE_PROCESS,
+        IDLE_PROCESS,
         "",
         "",
         "",
         "",
-        "",
+        IDLE_PROCESS,
+        IDLE_PROCESS,
         ALL,
         CommandError("RAC_TIMEOUT: lost"),
         MAIN,

@@ -63,7 +63,11 @@ def test_occupied_or_ambiguous_never_runs(api, tmp_path, monkeypatch, kind):
         path = Path("relative")
     else:
         path = tmp_path / ".." / "nested"
-    with pytest.raises(transport.SettingsError):
+    with pytest.raises(
+        transport.InvocationError
+        if kind in ("relative", "dotdot")
+        else transport.SettingsError
+    ):
         api.create_file(str(path), profile="lab")
 
 
@@ -137,7 +141,11 @@ def test_invalid_dump_never_runs(api, tmp_path, monkeypatch, kind):
         dest = db / "output.dt"
     if kind == "occupied":
         dest.touch()
-    with pytest.raises(transport.SettingsError):
+    with pytest.raises(
+        transport.InvocationError
+        if kind in ("nested", "bad_extension")
+        else transport.SettingsError
+    ):
         api.dump_file(str(db), str(dest), profile="lab")
 
 
@@ -284,7 +292,7 @@ exit 1
 
 def test_reject_foreign_separators_before_resolution(api, tmp_path, monkeypatch):
     monkeypatch.setattr(transport, "run", lambda *a: pytest.fail("must not run"))
-    with pytest.raises(transport.SettingsError):
+    with pytest.raises(transport.InvocationError):
         api.create_file(str(tmp_path / r"\host\share"), profile="lab")
 
 
@@ -371,3 +379,90 @@ def test_directory_export_is_bounded_and_only_for_exact_path(
             api.config_info(str(db), profile="lab")
     assert len(calls) == (2 if case in ("directory", "linux", "twice") else 1)
     assert marker.read_bytes() == b"original" and not calls[0].parent.exists()
+
+
+@pytest.mark.parametrize("operation", ["create_file", "dump_file", "restore_file"])
+def test_success_with_unknown_stderr_never_publishes(
+    api, tmp_path, monkeypatch, operation
+):
+    (tmp_path / "ibcmd").touch()
+    db = tmp_path / "db"
+    db.mkdir()
+    (db / "1Cv8.1CD").write_bytes(b"data")
+    dt = tmp_path / "in.dt"
+    dt.write_bytes(b"backup")
+    target = tmp_path / ("new.dt" if operation == "dump_file" else "new")
+    args = {
+        "create_file": [target],
+        "dump_file": [db, target],
+        "restore_file": [dt, target],
+    }[operation]
+
+    def capture(argv, conn, tag):
+        if operation == "dump_file":
+            candidate = Path(argv[-1])
+        else:
+            candidate = (
+                Path(
+                    next(a.split("=", 1)[1] for a in argv if a.startswith("--db-path="))
+                )
+                / "1Cv8.1CD"
+            )
+        candidate.write_bytes(b"partial")
+        return 0, b"OK", b"SECRET"
+
+    monkeypatch.setattr(transport, "_capture", capture)
+    with pytest.raises(transport.CommandError, match="IBCMD_STDERR") as err:
+        getattr(api, operation)(*map(str, args), profile="lab")
+    assert not target.exists() and "SECRET" not in str(err.value)
+
+
+@pytest.mark.parametrize(
+    "operation,args",
+    [
+        ("create_file", [None]),
+        ("dump_file", ["/missing", "bad.dt"]),
+        ("restore_file", ["bad.ext", "/db"]),
+        ("config_info", ["relative"]),
+    ],
+)
+def test_bad_path_before_tool_discovery(api, operation, args, monkeypatch):
+    monkeypatch.setattr(
+        api, "_connection", lambda *a, **kw: pytest.fail("tool discovery")
+    )
+    with pytest.raises(transport.InvocationError):
+        getattr(api, operation)(*args, profile="lab")
+
+
+@pytest.mark.parametrize(
+    "operation", ["create_file", "dump_file", "restore_file", "config_info"]
+)
+def test_occupied_or_missing_precedes_binary_selection(
+    api, tmp_path, monkeypatch, operation
+):
+    monkeypatch.setattr(
+        api, "_connection", lambda *a, **kw: pytest.fail("tool discovery")
+    )
+    missing = tmp_path / "missing"
+    args = {
+        "create_file": [tmp_path],
+        "dump_file": [missing, tmp_path / "backup.dt"],
+        "restore_file": [tmp_path / "backup.dt", tmp_path],
+        "config_info": [missing],
+    }[operation]
+    with pytest.raises(transport.SettingsError):
+        getattr(api, operation)(*map(str, args), profile="lab")
+
+
+@pytest.mark.parametrize("suffix", ["/", "/."])
+def test_dump_does_not_reinterpret_directory_as_file(
+    api, tmp_path, monkeypatch, suffix
+):
+    db = tmp_path / "db"
+    db.mkdir()
+    (db / "1Cv8.1CD").write_bytes(b"data")
+    target = tmp_path / "unexpected.dt"
+    monkeypatch.setattr(transport, "run", lambda *a: pytest.fail("must not run"))
+    with pytest.raises(transport.InvocationError):
+        api.dump_file(str(db), str(target) + suffix, profile="lab")
+    assert not target.exists()

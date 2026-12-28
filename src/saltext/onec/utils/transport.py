@@ -404,6 +404,10 @@ def run(conn, tool, args):
             raise CommandError(f"{tag}_SIGNAL: {-rc}; inspect result before retrying")
         if rc:
             raise _failure(tool, (err or out).decode(conn.encoding, errors="replace"))
+        if tool == "ibcmd" and err.strip():
+            raise CommandError(
+                "IBCMD_STDERR: unexpected diagnostics; output not trusted"
+            )
         if tool == "rac" and err.strip():
             # Never let an untrusted insert acknowledgement become a name-only
             # match. IB and ordered rules attach their own progress diagnostics.
